@@ -43,7 +43,7 @@ function speakersFor(ttsModel) {
 
 const initialTts = AVAILABLE_MODELS.tts.options.includes(config.sarvam.ttsModel)
   ? config.sarvam.ttsModel
-  : "bulbul:v2";
+  : "bulbul:v3";
 
 let current = {
   stt: AVAILABLE_MODELS.stt.options.includes(config.sarvam.sttModel)

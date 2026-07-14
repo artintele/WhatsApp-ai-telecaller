@@ -33,8 +33,13 @@ export const config = {
   sarvam: {
     apiKey: required("SARVAM_API_KEY"),
     sttModel: process.env.SARVAM_STT_MODEL || "saarika:v2.5",
-    ttsModel: process.env.SARVAM_TTS_MODEL || "bulbul:v2",
-    speaker: process.env.SARVAM_TTS_SPEAKER || "anushka",
+    // v3 voices are dramatically more natural than v2 on a phone line.
+    ttsModel: process.env.SARVAM_TTS_MODEL || "bulbul:v3",
+    speaker: process.env.SARVAM_TTS_SPEAKER || "ritu",
+    // Slightly brisk pace reads as human on calls (0.3–3.0; 1.0 = neutral).
+    pace: Math.min(3, Math.max(0.3, parseFloat(process.env.TTS_PACE || "1.1"))),
+    // Optional loudness boost (0.1–3.0); unset = API default.
+    loudness: process.env.TTS_LOUDNESS ? parseFloat(process.env.TTS_LOUDNESS) : null,
     baseUrl: "https://api.sarvam.ai",
   },
 

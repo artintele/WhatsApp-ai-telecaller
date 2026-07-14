@@ -74,6 +74,11 @@ export async function textToSpeechPcm(text, opts = {}) {
         model: getModels().tts,
         speech_sample_rate: sampleRate,
         enable_preprocessing: true,
+        pace: config.sarvam.pace,
+        // loudness is a v2-only knob — the API rejects it on Bulbul v3.
+        ...(config.sarvam.loudness && !getModels().tts.startsWith("bulbul:v3")
+          ? { loudness: config.sarvam.loudness }
+          : {}),
       }),
     });
     if (!res.ok) {

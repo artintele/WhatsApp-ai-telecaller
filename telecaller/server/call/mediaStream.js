@@ -46,13 +46,67 @@ const MIN_SPEECH_RMS = 0.012; // …and this absolute floor (so pure silence nev
 const NOISE_EMA = 0.05; // how fast the noise floor tracks the line
 
 // ── Barge-in (caller talks over the agent) ──────────────────────
-const BARGEIN_FRAMES = 5; // ~100ms sustained speech interrupts the agent (snappy)
+const BARGEIN_FRAMES = 22; // ~440ms sustained speech interrupts the agent — long
+// enough that a quick backchannel ("ok", "हाँ", "hmm") never cuts her off,
+// short enough that a real interruption still feels instant.
 const BARGEIN_FACTOR = 4.5; // must be clearly louder than the noise floor…
 const BARGEIN_MIN_RMS = 0.03; // …and this absolute floor, to ignore line echo
 const BARGEIN_GRACE_MS = 350; // ignore "barge-in" in the first 350ms of agent audio
 
 // Sentence boundary for streaming TTS (Devanagari danda + Latin enders).
 const SENTENCE_ENDER = /[।.?!]/;
+
+// ── Human-ness: canned backchannel/stall clips ───────────────────
+// Pre-rendered once per process and played ONLY when the real reply is slow
+// to start — masks LLM+TTS latency so the caller never hears dead air.
+// Always English regardless of call language: that's how bilingual Indians
+// actually talk ("Okay, one minute…" mid-Hindi is natural code-switching).
+const FILLER_PHRASES = [
+  "Okay, let me check.", "Sure, one moment.", "Right, let me see.",
+  "Okay.", "Let me check that for you.", "Got it, one sec.",
+  "Sure.", "Let me just check.",
+];
+// Caller turns that must get a direct answer, never a stall ("Sure, one
+// moment" in reply to "bye" sounds absurd).
+const NO_FILLER_FIRST_WORDS = new Set([
+  "hello", "hi", "hey", "namaste", "namaskar", "yes", "no", "okay", "ok",
+  "yeah", "yup", "thanks", "thank", "bye", "goodbye", "hmm", "haan", "ji",
+  "accha", "acha", "theek",
+]);
+const FILLER_DELAY_MS = 800; // fast replies never get a canned clip at all
+
+let fillerClips = null; // Buffer[] of 8kHz μ-law audio
+let fillerRendering = false;
+async function ensureFillerClips() {
+  if (fillerClips || fillerRendering) return;
+  fillerRendering = true;
+  try {
+    const clips = [];
+    for (const ph of FILLER_PHRASES) {
+      const { pcm, sampleRate } = await textToSpeechPcm(ph, {
+        sampleRate: 8000,
+        languageCode: "en-IN",
+      });
+      const pcm8k = sampleRate === 8000 ? pcm : resamplePcm16(pcm, sampleRate, 8000);
+      clips.push(pcm16ToMulawBuffer(pcm8k));
+    }
+    fillerClips = clips;
+    console.log(`[fillers] ${clips.length} backchannel clips pre-rendered`);
+  } catch (e) {
+    fillerRendering = false; // allow a retry on the next call
+    console.warn(`[fillers] prerender failed: ${e.message}`);
+  }
+}
+
+function fillerEligible(lastUserText, userTurns) {
+  if (userTurns <= 1) return false; // never stall the opening exchange
+  const lower = (lastUserText || "").toLowerCase();
+  if (/bye|thank|see you|that's all|nothing else|no more/.test(lower)) return false;
+  const words = lower.split(/\s+/).filter(Boolean);
+  if (words.length < 3) return false; // trivial turn — answer directly
+  if (NO_FILLER_FIRST_WORDS.has(words[0].replace(/[.,!?:;।]+$/, ""))) return false;
+  return true;
+}
 
 export function handleMediaStream(ws, options = {}) {
   let streamSid = null;
@@ -62,6 +116,7 @@ export function handleMediaStream(ws, options = {}) {
   // Bilingual state: greet in the starting language, then follow the caller —
   // every turn's detected language becomes the reply language.
   let language = options.startLanguage || defaultLanguage();
+  let userTurns = 0; // real caller turns — gates the stall fillers
   // When the call was placed by the WhatsApp agent, the bridge registry carries
   // its purpose + context — surfaced to the LLM so the agent knows why it called.
   let contextPrompt = "";
@@ -213,6 +268,20 @@ export function handleMediaStream(ws, options = {}) {
     const ctrl = new AbortController();
     currentAbort = ctrl;
     const t0 = Date.now();
+
+    // Human-ness: if the real reply hasn\'t started within FILLER_DELAY_MS,
+    // bridge the silence with a short pre-rendered "Okay, one moment…" clip.
+    const lastUser = history.length ? history[history.length - 1].text : "";
+    if (fillerClips?.length && fillerEligible(lastUser, userTurns)) {
+      setTimeout(() => {
+        if (ctrl.signal.aborted || firstFrameSent || !agentSpeaking) return;
+        const clip = fillerClips[Math.floor(Math.random() * fillerClips.length)];
+        for (let i = 0; i < clip.length; i += FRAME_BYTES) {
+          playQueue.push(clip.subarray(i, Math.min(i + FRAME_BYTES, clip.length)));
+        }
+        startPlayback();
+      }, FILLER_DELAY_MS);
+    }
     let full = "";
     let buffer = "";
     let spokeAny = false;
@@ -313,6 +382,7 @@ export function handleMediaStream(ws, options = {}) {
       }
       emitTranscript("user", transcript);
       history.push({ role: "user", text: transcript });
+      userTurns++;
 
       processing = false;
       await respond();
@@ -335,6 +405,7 @@ export function handleMediaStream(ws, options = {}) {
       case "start": {
         streamSid = msg.start.streamSid;
         callSid = msg.start.callSid || null;
+        void ensureFillerClips(); // warm the stall clips while we greet
         const entry = callSid ? options.lookup?.(callSid) : null;
         if (entry?.startLanguage) language = entry.startLanguage;
         if (entry?.purpose || entry?.context?.summary) {
