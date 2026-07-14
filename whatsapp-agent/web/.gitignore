@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.local
+.vite/
+*.tsbuildinfo
+# tsc-emitted artifacts (we type-check with --noEmit; vite does the bundling)
+vite.config.js
+vite.config.d.ts

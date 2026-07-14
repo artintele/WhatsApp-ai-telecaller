@@ -1,0 +1,47 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*-credentials*.json
+service-account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Runtime
+*.log
+
+# Claude Code local state
+.claude/settings.local.json
+
+# OS / editor cruft
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.cache/
+
+# Node (telecaller-hindi)
+node_modules/
+
+# Local artifacts
+data.db
+*.m4a
+*.wav
