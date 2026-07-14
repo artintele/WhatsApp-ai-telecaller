@@ -1,0 +1,48 @@
+name: Release image
+
+# Provider-agnostic deploy artifact: build the app image and publish it to GHCR.
+# The image is the portable unit — Railway, AWS (ECS/App Runner), Fly, etc. can all
+# pull it. Host-specific rollout lives outside this workflow (see docs/DEPLOYMENT.md).
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "whatsapp-agent/Dockerfile"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: build & publish image (GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # GHCR requires a lowercase path; metadata-action lowercases the image name.
+          images: ghcr.io/${{ github.repository_owner }}/whatsapp-agent
+          tags: |
+            type=ref,event=branch
+            type=sha
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: whatsapp-agent
+          # Build (and cache) on PRs to validate; only publish on main/tag pushes.
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

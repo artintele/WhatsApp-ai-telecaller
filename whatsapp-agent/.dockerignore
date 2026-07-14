@@ -1,0 +1,10 @@
+.venv
+__pycache__
+*.pyc
+.env
+.pytest_cache
+web/node_modules
+web/dist
+tests
+docs
+.claude

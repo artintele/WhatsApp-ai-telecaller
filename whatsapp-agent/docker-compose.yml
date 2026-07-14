@@ -1,0 +1,98 @@
+# Local / staging stack for the WhatsApp AI Sales Agent.
+#
+#   docker compose up --build
+#
+# Brings up the API (+ migrations), Postgres+pgvector, Redis, and the Celery worker + beat.
+# Secrets come from the host env / a local `.env` (compose interpolates ${VARS}); nothing
+# secret is baked into this file.
+#
+# VOICE PAIRING: this app couples to the separate AI voice-agent repo ONLY through the
+# voice bridge — outbound via VoiceAgent (WA -> Voice, VOICE_AGENT_BASE_URL) and inbound
+# via the HMAC-signed webhook the voice repo POSTs to:  http://<api>/api/webhooks/voice
+# (signed with VOICE_WEBHOOK_SECRET). Drop the voice service in below (or point
+# VOICE_AGENT_BASE_URL at wherever it runs) and set VOICE_PROVIDER=http.
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/wa
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY:-local-dev-secret-change-me}
+  OPERATOR_USERNAME: ${OPERATOR_USERNAME:-operator}
+  OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-local-operator-pass}
+  BSP_PROVIDER: ${BSP_PROVIDER:-mock}
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  # Protection persists to Redis + DB once real infra is present.
+  PROTECTION_USE_REDIS: "true"
+  PROTECTION_PERSIST_EVENTS: "true"
+  # --- Voice bridge (pairs with the AI voice agent) ---
+  VOICE_PROVIDER: ${VOICE_PROVIDER:-mock}         # set to "http" once the voice repo is wired
+  VOICE_WEBHOOK_SECRET: ${VOICE_WEBHOOK_SECRET:-} # HMAC key for inbound voice events
+  VOICE_AGENT_BASE_URL: ${VOICE_AGENT_BASE_URL:-} # e.g. http://voice-agent:8080
+  VOICE_AGENT_API_KEY: ${VOICE_AGENT_API_KEY:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wa
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment: *app-env
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # Apply migrations, then serve (API + the /api/webhooks/voice inbound endpoint).
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    build: .
+    environment: *app-env
+    depends_on:
+      redis: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    command: celery -A app.workers.worker:celery_app worker -l info
+
+  beat:
+    build: .
+    environment: *app-env
+    depends_on:
+      redis: { condition: service_healthy }
+    command: celery -A app.workers.worker:celery_app beat -l info
+
+  # --- AI voice agent (separate repo) -------------------------------------------------
+  # The voice agent runs from its own image and talks to this app only through the bridge.
+  # Uncomment + set the image once that repo is available; then set VOICE_PROVIDER=http and
+  # VOICE_AGENT_BASE_URL=http://voice-agent:8080 in your env.
+  #
+  # voice-agent:
+  #   image: <voice-agent-image>
+  #   environment:
+  #     WA_WEBHOOK_URL: http://api:8000/api/webhooks/voice
+  #     WA_WEBHOOK_SECRET: ${VOICE_WEBHOOK_SECRET:-}
+  #   depends_on:
+  #     api: { condition: service_started }
+
+volumes:
+  pgdata:
