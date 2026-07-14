@@ -1,116 +1,65 @@
-# 🎙️ AI Telecaller — Hindi
+# 🎙️ AI Telecaller — English + Hindi (bilingual)
 
-An AI telecaller optimized for **flawless Hindi**. It places (or receives) phone
-calls, understands the caller in Hindi, thinks with an LLM, and replies in a
-natural Hindi voice — end to end.
+An AI telecaller that places (or receives) phone calls and holds a natural
+spoken conversation **in whichever language the caller speaks** — it greets in
+English, and the moment the caller speaks Hindi it answers in natural Hinglish
+(and back again, per turn). Kannada is planned as the next entry in the same
+language registry.
 
 | Layer | Provider | Why |
 |-------|----------|-----|
-| Speech-to-Text | **Sarvam** (Saarika) | Best-in-class Indian-language ASR |
-| Text-to-Speech | **Sarvam** (Bulbul) | Natural, native Hindi voices |
-| Conversation | **Google Gemini** | Fast, capable reasoning brain |
+| Speech-to-Text | **Sarvam** (Saarika, auto language detect) | Best-in-class Indian-language ASR; detects the spoken language per utterance |
+| Text-to-Speech | **Sarvam** (Bulbul) | Natural native voices in both languages |
+| Conversation | **Google Gemini** (streaming) | Fast reasoning brain; per-language speech directive |
 | Telephony | **Twilio** (Media Streams) | Real-time bidirectional call audio |
 
-> Twilio's own `hi-IN` speech is weak, so we bypass it: raw call audio is piped
-> to Sarvam for both understanding and speaking. That's what makes the Hindi
-> sound native.
+Latency engineering (VAD with pre-roll, adaptive noise floor, streaming
+sentence-by-sentence TTS, instant barge-in) is documented in
+[`DOCUMENTATION.md`](DOCUMENTATION.md).
 
----
+## How the bilingual switch works
+
+1. The agent greets in `DEFAULT_LANGUAGE` (default `en-IN`).
+2. Every caller turn goes to Saarika STT with `language_code=unknown` —
+   Sarvam returns the transcript **and the detected language**.
+3. The detected language becomes the reply language: the LLM gets that
+   language's speech directive (natural Indian English ↔ casual Hinglish)
+   and Bulbul speaks in it. Switching is instant and per-turn.
+4. Languages live in [`server/languages.js`](server/languages.js) — one entry
+   holds the greeting + directive. Adding Kannada later = adding one entry.
+
+## WhatsApp integration (Voice Bridge)
+
+This service implements the voice side of
+[`../whatsapp-agent/docs/VOICE_BRIDGE_CONTRACT.md`](../whatsapp-agent/docs/VOICE_BRIDGE_CONTRACT.md):
+
+- **`POST /calls`**, **`POST /callbacks`** — the WhatsApp agent asks for an
+  outbound AI call (Bearer `VOICE_AGENT_API_KEY`, idempotent on `request_id`).
+  The request's purpose + context are injected into the live agent's prompt,
+  and `context.language` can pick the starting language per call.
+- **`call.completed` / `callback_requested`** — when a call ends (Twilio
+  status callback for outbound; stream end for inbound), the transcript is
+  classified (disposition / intent / summary) and posted back to the WhatsApp
+  agent's `/api/webhooks/voice`, HMAC-SHA256 signed with
+  `VOICE_WEBHOOK_SECRET`. Dispositions feed its Smart Triggers.
 
 ## Two ways to demo
 
 1. **Browser demo** — no phone required. Open the dashboard, click **Start
-   call**, hold the mic, and talk in Hindi. Great for a quick client demo.
-2. **Real phone call** — the dashboard places an outbound Twilio call and the
-   agent talks to a real phone. Requires a public tunnel (ngrok).
+   call**, hold the mic, and talk in English or Hindi.
+2. **Real phone call** — the dashboard (or the WhatsApp agent via the bridge)
+   places an outbound Twilio call. Requires a public tunnel (ngrok) set as
+   `PUBLIC_URL`.
 
----
-
-## Setup
-
-```bash
-npm install
-cp .env.example .env      # then fill in your keys
-npm start
-```
-
-Open **http://localhost:3000**.
-
-### Environment variables (`.env`)
-
-| Key | Description |
-|-----|-------------|
-| `SARVAM_API_KEY` | Sarvam subscription key (`sk_…`) |
-| `SARVAM_TTS_SPEAKER` | Hindi voice: `anushka`, `manisha`, `vidya`, `arya`, `abhilash`… |
-| `GEMINI_API_KEY` | Google Gemini API key |
-| `GEMINI_MODEL` | Default `gemini-2.5-flash` |
-| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | From the Twilio console |
-| `TWILIO_PHONE_NUMBER` | Your Twilio number (E.164) |
-| `PUBLIC_URL` | Public HTTPS URL Twilio can reach (ngrok). Only needed for real calls |
-
-> **Never commit `.env`.** It is git-ignored. Only `.env.example` is tracked.
-
----
-
-## Making real phone calls
-
-Twilio must reach this server over the public internet:
+## Run it
 
 ```bash
-# 1. start the server
-npm start
-
-# 2. in another terminal, expose it
-ngrok http 3000
-
-# 3. put the https URL into .env
-PUBLIC_URL=https://<your-id>.ngrok-free.app
-
-# 4. restart the server, then use "Place call" in the dashboard
+cp .env.example .env       # fill in SARVAM_API_KEY + GEMINI_API_KEY (min for the browser demo)
+npm ci
+npm start                  # http://localhost:3000
 ```
 
-For **inbound** calls, point your Twilio number's Voice webhook to
-`${PUBLIC_URL}/twiml`.
+Tests: `npm test` (node:test; no network, no credentials needed).
 
----
-
-## How a call works
-
-```
-Caller ⇄ Twilio ──(μ-law 8kHz WS)──▶ /media
-                                       │
-                       VAD detects end of caller's turn
-                                       │
-                       μ-law → WAV → Sarvam STT (Hindi text)
-                                       │
-                              Gemini (Hindi reply)
-                                       │
-                       Sarvam TTS → μ-law → back to Twilio
-```
-
-Barge-in is supported: if the caller talks over the agent, playback is flushed
-and the agent starts listening again.
-
----
-
-## Project structure
-
-```
-server/
-  index.js            HTTP + WebSocket entry point
-  config.js           env loading + integration status
-  agent/persona.js    Hindi telecaller system prompt & greeting
-  services/
-    sarvam.js         STT + TTS
-    gemini.js         conversation
-    twilio.js         outbound calls + TwiML
-  call/
-    mediaStream.js    real-time turn manager (VAD, barge-in)
-    bus.js            live-event bus for the dashboard
-  audio/mulaw.js      μ-law ⇄ PCM ⇄ WAV, resampling, VAD energy
-public/               dashboard (config, browser demo, transcript)
-```
-
-## License
-
-MIT
+Run the **whole front office** (WhatsApp agent + telecaller, bridged):
+see the root [`../docker-compose.yml`](../docker-compose.yml).

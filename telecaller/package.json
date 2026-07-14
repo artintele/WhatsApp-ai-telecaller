@@ -1,21 +1,25 @@
 {
-  "name": "ai-telecaller-hindi",
+  "name": "ai-telecaller",
   "version": "1.0.0",
-  "description": "AI telecaller optimized for flawless Hindi — Sarvam (STT/TTS) + Gemini (brain) + Twilio (telephony)",
+  "description": "Bilingual (English + Hindi) AI telecaller \u2014 Sarvam (STT/TTS) + Gemini (brain) + Twilio (telephony), bridged to the WhatsApp agent",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "test": "node --test"
   },
   "keywords": [
     "ai",
     "telecaller",
+    "english",
     "hindi",
+    "bilingual",
     "sarvam",
     "gemini",
     "twilio",
-    "voice-ai"
+    "voice-ai",
+    "whatsapp"
   ],
   "author": "",
   "license": "MIT",

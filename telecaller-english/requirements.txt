@@ -1,8 +1,0 @@
-fastapi
-uvicorn
-requests
-python-multipart
-twilio
-sarvamai
-httpx
-websockets
