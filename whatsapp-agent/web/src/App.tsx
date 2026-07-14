@@ -19,6 +19,7 @@ import { Playground } from "./pages/Playground";
 import { Protection } from "./pages/Protection";
 import { Sequences } from "./pages/Sequences";
 import { Team } from "./pages/Team";
+import { Telecaller } from "./pages/Telecaller";
 import { Templates } from "./pages/Templates";
 import { Tools } from "./pages/Tools";
 
@@ -37,6 +38,7 @@ function Gate() {
             <Route path="ai-config" element={<AIConfig />} />
             <Route path="onboarding" element={<Onboarding />} />
             <Route path="playground" element={<Playground />} />
+            <Route path="telecaller" element={<Telecaller />} />
             <Route path="contacts" element={<Contacts />} />
             <Route path="sequences" element={<Sequences />} />
             <Route path="broadcasts" element={<Broadcasts />} />

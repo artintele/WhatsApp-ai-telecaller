@@ -11,6 +11,7 @@ const NAV = [
   { to: "/ai-config", label: "AI Config", adminOnly: true },
   { to: "/onboarding", label: "Onboarding" },
   { to: "/playground", label: "Playground" },
+  { to: "/telecaller", label: "AI Telecaller" },
   { to: "/triggers", label: "Triggers" },
   { to: "/protection", label: "Protection" },
   { to: "/sequences", label: "Sequences" },
