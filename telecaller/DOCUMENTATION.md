@@ -1,12 +1,18 @@
-# AI Telecaller (Hindi/Hinglish) — Complete Project Documentation
+# AI Telecaller (English + Hindi) — Complete Project Documentation
 
 > A real-time voice AI that places or receives phone calls and holds a natural
-> spoken conversation in casual **Hinglish**, using Sarvam (speech), Google
+> spoken conversation in the caller's language — natural Indian English or casual
+> **Hinglish**, switching automatically per turn — using Sarvam (speech), Google
 > Gemini (brain), and Twilio (telephony). This document explains **what** it is,
 > **how** it works, **why** each piece exists, the **inputs/outputs** at every
 > stage, the **cost** to run it, and how to operate and troubleshoot it.
+>
+> NOTE: written when the service was Hindi-only; the pipeline mechanics below
+> are unchanged, but STT now auto-detects the language and the reply follows
+> the caller (see `server/languages.js` and README.md). The service also
+> implements the WhatsApp Voice Bridge (`server/bridge/`).
 
-- **Repo:** `Chiranth-P/ai-telecaller-hindi` (private)
+- **Repo:** `Chiranth-P/WhatsApp-AI-Telecaller` (private), `telecaller/`
 - **Runtime:** Node.js (ESM), no build step, no database
 - **Entry point:** `server/index.js`
 - **Language of the caller experience:** casual Hinglish (Hindi base + everyday English words), spoken in a native Indian voice

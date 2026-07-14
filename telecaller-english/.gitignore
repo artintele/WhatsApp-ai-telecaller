@@ -1,9 +1,0 @@
-.venv/
-__pycache__/
-*.pyc
-.env
-.claude/
-data.db
-.DS_Store
-Claude.pdf
-*.pdf
