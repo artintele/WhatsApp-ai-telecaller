@@ -33,6 +33,22 @@ app.use(express.json({ limit: "15mb" }));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(join(__dirname, "..", "public")));
 
+// CORS: the WhatsApp operator console embeds this service's UI as its
+// "AI Telecaller" page and calls the API cross-origin (console :5173/:8000 ->
+// telecaller :3000). Reflecting the Origin keeps localhost + LAN + docker
+// hostnames working; the bridge endpoints stay Bearer-protected regardless.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.header("Access-Control-Allow-Origin", origin);
+    res.header("Vary", "Origin");
+    res.header("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
 // ── Health / integration status ──
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, integrations: integrationStatus() });
