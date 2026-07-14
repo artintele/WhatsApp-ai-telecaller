@@ -1,0 +1,108 @@
+# Full AI Front Office stack — WhatsApp agent + bilingual AI telecaller,
+# coupled only through the Voice Bridge (see whatsapp-agent/docs/VOICE_BRIDGE_CONTRACT.md).
+#
+#   docker compose up --build
+#
+# Services:
+#   api / worker / beat  — the WhatsApp agent (FastAPI + Celery)
+#   telecaller           — the English+Hindi voice agent (Node)
+#   postgres / redis     — shared infra for the WhatsApp agent
+#
+# Bridge wiring (all local, no tunnel needed for the WA<->voice API hops):
+#   WA -> Voice : VOICE_AGENT_BASE_URL=http://telecaller:3000  (POST /calls, /callbacks)
+#   Voice -> WA : VOICE_WEBHOOK_URL=http://api:8000/api/webhooks/voice (signed events)
+# Shared secrets VOICE_AGENT_API_KEY / VOICE_WEBHOOK_SECRET come from your .env.
+#
+# Real phone calls additionally need Twilio creds + a public tunnel:
+# set PUBLIC_URL (e.g. an ngrok https URL pointing at the telecaller's port 3000).
+
+x-wa-env: &wa-env
+  DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/wa
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY:-local-dev-secret-change-me}
+  OPERATOR_USERNAME: ${OPERATOR_USERNAME:-operator}
+  OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-local-operator-pass}
+  BSP_PROVIDER: ${BSP_PROVIDER:-mock}
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  PROTECTION_USE_REDIS: "true"
+  PROTECTION_PERSIST_EVENTS: "true"
+  # --- Voice bridge (WA <-> telecaller) ---
+  VOICE_PROVIDER: ${VOICE_PROVIDER:-http}
+  VOICE_WEBHOOK_SECRET: ${VOICE_WEBHOOK_SECRET:-local-dev-voice-webhook-secret}
+  VOICE_AGENT_BASE_URL: http://telecaller:3000
+  VOICE_AGENT_API_KEY: ${VOICE_AGENT_API_KEY:-local-dev-voice-api-key}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wa
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./whatsapp-agent
+    environment: *wa-env
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    build: ./whatsapp-agent
+    environment: *wa-env
+    depends_on:
+      redis: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    command: celery -A app.workers.worker:celery_app worker -l info
+
+  beat:
+    build: ./whatsapp-agent
+    environment: *wa-env
+    depends_on:
+      redis: { condition: service_healthy }
+    command: celery -A app.workers.worker:celery_app beat -l info
+
+  telecaller:
+    build: ./telecaller
+    ports: ["3000:3000"]
+    environment:
+      PORT: "3000"
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en-IN}
+      # Public https URL Twilio can reach (tunnel to port 3000) — real calls only.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      # --- Voice bridge (must mirror the WA side above) ---
+      VOICE_AGENT_API_KEY: ${VOICE_AGENT_API_KEY:-local-dev-voice-api-key}
+      VOICE_WEBHOOK_SECRET: ${VOICE_WEBHOOK_SECRET:-local-dev-voice-webhook-secret}
+      VOICE_WEBHOOK_URL: http://api:8000/api/webhooks/voice
+      VOICE_ORG_ID: ${VOICE_ORG_ID:-org-demo}
+    depends_on:
+      api: { condition: service_started }
+
+volumes:
+  pgdata:
