@@ -52,8 +52,11 @@ export async function classifyCall(transcript) {
         contents: [{ role: "user", parts: [{ text: convo }] }],
         generationConfig: {
           temperature: 0,
-          maxOutputTokens: 200,
+          maxOutputTokens: 512,
           responseMimeType: "application/json",
+          // 2.5-flash "thinks" by default and its thoughts eat the token budget,
+          // truncating the JSON mid-string. No reasoning needed to fill 3 fields.
+          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
     });
@@ -62,7 +65,11 @@ export async function classifyCall(transcript) {
     const text = (data?.candidates?.[0]?.content?.parts || [])
       .map((p) => p.text || "")
       .join("");
-    const parsed = JSON.parse(text);
+    // Belt-and-braces: strip markdown fences / prose around the JSON object.
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start < 0 || end <= start) throw new Error("no JSON object in reply");
+    const parsed = JSON.parse(text.slice(start, end + 1));
     return {
       disposition: DISPOSITIONS.includes(parsed.disposition) ? parsed.disposition : null,
       intent: typeof parsed.intent === "string" ? parsed.intent.slice(0, 80) : null,

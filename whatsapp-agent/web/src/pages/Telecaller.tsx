@@ -76,11 +76,11 @@ export function Telecaller() {
     const es = new EventSource(`${TC_BASE}/api/events`);
     es.onmessage = (e) => {
       try {
-        const evt = JSON.parse(e.data) as { kind?: string; role?: string; text?: string; message?: string };
+        const evt = JSON.parse(e.data) as { type?: string; who?: string; text?: string; status?: string; detail?: string };
         const line =
-          evt.kind === "transcript"
-            ? `${evt.role === "user" ? "Caller" : "Agent"}: ${evt.text}`
-            : `[${evt.kind}] ${evt.message ?? ""}`;
+          evt.type === "transcript"
+            ? `${evt.who === "user" ? "🧑 Caller" : "🤖 Agent"}: ${evt.text}`
+            : `[${evt.status}] ${evt.detail ?? ""}`;
         setEvents((prev) => [...prev.slice(-49), line]);
       } catch {
         /* keep-alive */
