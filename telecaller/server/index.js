@@ -24,6 +24,8 @@ import { generateReply } from "./services/gemini.js";
 import { pcm16ToWav } from "./audio/mulaw.js";
 import { handleMediaStream } from "./call/mediaStream.js";
 import { callBus } from "./call/bus.js";
+import { bridgeRouter, registerInbound, finalizeInbound } from "./bridge/api.js";
+import { attachTranscript, findByCallSid } from "./call/registry.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -35,6 +37,9 @@ app.use(express.static(join(__dirname, "..", "public")));
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, integrations: integrationStatus() });
 });
+
+// ── Voice Bridge: /calls, /callbacks (Bearer) + /twilio/status ──
+app.use(bridgeRouter());
 
 // ── Sarvam model versions (view / switch live from dashboard) ──
 app.get("/api/models", (_req, res) => {
@@ -79,6 +84,9 @@ app.post("/api/call", async (req, res) => {
 // ── Twilio webhook: return TwiML that connects audio to /media WS ──
 const twimlHandler = (req, res) => {
   try {
+    // Inbound calls get registered here so they're reported to WhatsApp too
+    // (outbound bridge calls were already registered by POST /calls).
+    registerInbound({ ...req.query, ...req.body });
     res.type("text/xml").send(buildStreamTwiml(req));
   } catch (err) {
     res.status(500).send(err.message);
@@ -176,9 +184,23 @@ app.get("/api/events", (req, res) => {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
+const mediaOptions = {
+  // Bridge-placed calls carry purpose/context + starting language.
+  lookup: findByCallSid,
+  // When the stream ends, keep the transcript for the disposition pass; for
+  // inbound calls (no Twilio status callback) this is also the finish line.
+  onCallEnded: ({ callSid, history, language }) => {
+    if (!callSid) return;
+    attachTranscript(callSid, history, language);
+    finalizeInbound(callSid).catch((e) =>
+      console.error(`[bridge] inbound finalize failed: ${e.message}`)
+    );
+  },
+};
+
 server.on("upgrade", (req, socket, head) => {
   if (req.url === "/media") {
-    wss.handleUpgrade(req, socket, head, (ws) => handleMediaStream(ws));
+    wss.handleUpgrade(req, socket, head, (ws) => handleMediaStream(ws, mediaOptions));
   } else {
     socket.destroy();
   }
@@ -193,6 +215,7 @@ server.listen(config.port, () => {
   console.log(`     Gemini (brain)  : ${s.gemini ? "✅" : "❌ missing GEMINI_API_KEY"}`);
   console.log(`     Twilio (calls)  : ${s.twilio ? "✅" : "❌ missing Twilio creds"}`);
   console.log(`     Public URL      : ${s.publicUrl ? config.publicUrl : "❌ set PUBLIC_URL for phone calls"}`);
+  console.log(`     WhatsApp bridge : ${s.bridge ? "✅ /calls + /callbacks live" : "❌ set VOICE_AGENT_API_KEY + VOICE_WEBHOOK_SECRET"}`);
   console.log("");
 
   // Pre-warm a custom greeting's translation so the first call has no

@@ -62,6 +62,9 @@ export function handleMediaStream(ws, options = {}) {
   // Bilingual state: greet in the starting language, then follow the caller —
   // every turn's detected language becomes the reply language.
   let language = options.startLanguage || defaultLanguage();
+  // When the call was placed by the WhatsApp agent, the bridge registry carries
+  // its purpose + context — surfaced to the LLM so the agent knows why it called.
+  let contextPrompt = "";
   const log = (...a) => console.log(`[call ${streamSid || "?"}]`, ...a);
 
   // ── VAD / capture state ──
@@ -217,7 +220,7 @@ export function handleMediaStream(ws, options = {}) {
 
     try {
       for await (const delta of generateReplyStream({
-        systemPrompt: agent.systemPrompt,
+        systemPrompt: agent.systemPrompt + contextPrompt,
         history,
         language,
         signal: ctrl.signal,
@@ -332,6 +335,17 @@ export function handleMediaStream(ws, options = {}) {
       case "start": {
         streamSid = msg.start.streamSid;
         callSid = msg.start.callSid || null;
+        const entry = callSid ? options.lookup?.(callSid) : null;
+        if (entry?.startLanguage) language = entry.startLanguage;
+        if (entry?.purpose || entry?.context?.summary) {
+          contextPrompt = `\n\n## THIS CALL'S CONTEXT (from the WhatsApp conversation)\n`;
+          if (entry.purpose) contextPrompt += `- Purpose of this call: ${entry.purpose.replace(/_/g, " ")}\n`;
+          if (entry.context?.summary) contextPrompt += `- Background: ${entry.context.summary}\n`;
+          if (entry.context?.fields && Object.keys(entry.context.fields).length) {
+            contextPrompt += `- Known details: ${JSON.stringify(entry.context.fields)}\n`;
+          }
+          contextPrompt += `You called them (outbound) — open naturally for that purpose.`;
+        }
         emitStatus("connected", `Stream ${streamSid} started (${languageInfo(language).label} greeting)`);
         const tg = Date.now();
         const greeting = agent.greeting
@@ -448,6 +462,9 @@ export function handleMediaStream(ws, options = {}) {
     interrupt();
     log("WebSocket closed");
     emitStatus("closed", "WebSocket closed");
+    // A close without a "stop" frame still ends the call — report it once
+    // (attachTranscript is idempotent; finalize is guarded by markCompleted).
+    options.onCallEnded?.({ callSid, streamSid, history: [...history], language });
   });
   ws.on("error", (e) => {
     interrupt();

@@ -20,8 +20,10 @@ export function twilioClient() {
  * Place an outbound call. Twilio will fetch TwiML from `${PUBLIC_URL}/twiml`,
  * which connects the call's audio to our media-stream WebSocket.
  * @param {string} to  E.164 destination number, e.g. +9198XXXXXXXX
+ * @param {object} [opts]  { statusCallback } — URL Twilio POSTs final call
+ *   status to (used by the Voice Bridge to report call.completed to WhatsApp).
  */
-export async function placeCall(to) {
+export async function placeCall(to, opts = {}) {
   if (!config.publicUrl) {
     throw new Error(
       "PUBLIC_URL is not set. Start a tunnel (e.g. ngrok) and set PUBLIC_URL in .env so Twilio can reach this server."
@@ -33,6 +35,13 @@ export async function placeCall(to) {
     url: `${config.publicUrl}/twiml`,
     // If nobody answers / machine detection, keep it simple for the demo.
     machineDetection: "Enable",
+    ...(opts.statusCallback
+      ? {
+          statusCallback: opts.statusCallback,
+          statusCallbackEvent: ["completed"],
+          statusCallbackMethod: "POST",
+        }
+      : {}),
   });
   return { sid: call.sid, to, from: config.twilio.phoneNumber };
 }
