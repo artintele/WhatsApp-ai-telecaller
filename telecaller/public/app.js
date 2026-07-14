@@ -161,6 +161,7 @@ $("callBtn").onclick = async () => {
 
 // ---------- Browser voice demo ----------
 let demoHistory = [];
+let demoLanguage = null; // active demo language (server auto-detects and returns it)
 let audioCtx = null;
 let mediaStream = null;
 let sourceNode = null;
@@ -183,6 +184,7 @@ $("startDemo").onclick = async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Greeting failed");
     demoHistory = data.history;
+    if (data.language) demoLanguage = data.language;
     addBubble("agent", data.reply);
     await playBase64Wav(data.audioBase64);
     $("micBtn").disabled = false;
@@ -277,7 +279,7 @@ async function stopRecording() {
     const res = await fetch("/api/web-demo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audioBase64: b64, history: demoHistory }),
+      body: JSON.stringify({ audioBase64: b64, history: demoHistory, language: demoLanguage }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Pipeline failed");
@@ -286,6 +288,7 @@ async function stopRecording() {
       return;
     }
     demoHistory = data.history;
+    if (data.language) demoLanguage = data.language;
     addBubble("user", data.transcript);
     addBubble("agent", data.reply);
     await playBase64Wav(data.audioBase64);

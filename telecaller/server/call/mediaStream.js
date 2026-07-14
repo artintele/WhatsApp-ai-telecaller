@@ -26,9 +26,10 @@ import {
   resamplePcm16,
   rms,
 } from "../audio/mulaw.js";
-import { speechToText, textToSpeechPcm, ensureHindi } from "../services/sarvam.js";
+import { speechToText, textToSpeechPcm, ensureLanguage } from "../services/sarvam.js";
 import { generateReplyStream } from "../services/gemini.js";
 import { getAgent } from "../agent/persona.js";
+import { defaultLanguage, resolveLanguage, languageInfo } from "../languages.js";
 import { emitTranscript, emitStatus } from "./bus.js";
 
 // Frame geometry: Twilio streams 20ms μ-law frames @ 8kHz = 160 samples/bytes.
@@ -53,10 +54,14 @@ const BARGEIN_GRACE_MS = 350; // ignore "barge-in" in the first 350ms of agent a
 // Sentence boundary for streaming TTS (Devanagari danda + Latin enders).
 const SENTENCE_ENDER = /[।.?!]/;
 
-export function handleMediaStream(ws) {
+export function handleMediaStream(ws, options = {}) {
   let streamSid = null;
+  let callSid = null;
   const history = []; // {role:'user'|'model', text}
   const agent = getAgent();
+  // Bilingual state: greet in the starting language, then follow the caller —
+  // every turn's detected language becomes the reply language.
+  let language = options.startLanguage || defaultLanguage();
   const log = (...a) => console.log(`[call ${streamSid || "?"}]`, ...a);
 
   // ── VAD / capture state ──
@@ -165,7 +170,11 @@ export function handleMediaStream(ws) {
   async function synthAndEnqueue(text, signal) {
     const t = text.trim();
     if (!t) return;
-    const { pcm, sampleRate } = await textToSpeechPcm(t, { sampleRate: 8000, signal });
+    const { pcm, sampleRate } = await textToSpeechPcm(t, {
+      sampleRate: 8000,
+      languageCode: language,
+      signal,
+    });
     if (signal.aborted) return;
     const pcm8k = sampleRate === 8000 ? pcm : resamplePcm16(pcm, sampleRate, 8000);
     const mulaw = pcm16ToMulawBuffer(pcm8k);
@@ -210,6 +219,7 @@ export function handleMediaStream(ws) {
       for await (const delta of generateReplyStream({
         systemPrompt: agent.systemPrompt,
         history,
+        language,
         signal: ctrl.signal,
       })) {
         if (ctrl.signal.aborted) break;
@@ -285,8 +295,14 @@ export function handleMediaStream(ws) {
     try {
       const t0 = Date.now();
       const wav = pcm16ToWav(pcm, 8000);
-      const { transcript } = await speechToText(wav, "hi-IN");
-      log(`turn: captured ${captureSec}s -> STT "${transcript}" (${Date.now() - t0}ms)`);
+      const { transcript, languageCode } = await speechToText(wav); // auto-detect
+      const next = resolveLanguage(languageCode, language);
+      if (next !== language) {
+        log(`language switch: ${language} -> ${next}`);
+        emitStatus("language", `Caller speaking ${languageInfo(next).label}`);
+        language = next;
+      }
+      log(`turn: captured ${captureSec}s -> STT [${language}] "${transcript}" (${Date.now() - t0}ms)`);
 
       if (!transcript) {
         processing = false;
@@ -315,13 +331,16 @@ export function handleMediaStream(ws) {
     switch (msg.event) {
       case "start": {
         streamSid = msg.start.streamSid;
-        emitStatus("connected", `Stream ${streamSid} started`);
+        callSid = msg.start.callSid || null;
+        emitStatus("connected", `Stream ${streamSid} started (${languageInfo(language).label} greeting)`);
         const tg = Date.now();
-        const greetingHi = await ensureHindi(agent.greeting);
-        history.push({ role: "model", text: greetingHi });
-        emitTranscript("agent", greetingHi);
-        log(`greeting ready in ${Date.now() - tg}ms: "${greetingHi}"`);
-        await speakOnce(greetingHi);
+        const greeting = agent.greeting
+          ? await ensureLanguage(agent.greeting, language)
+          : languageInfo(language).greeting;
+        history.push({ role: "model", text: greeting });
+        emitTranscript("agent", greeting);
+        log(`greeting ready in ${Date.now() - tg}ms [${language}]: "${greeting}"`);
+        await speakOnce(greeting);
         break;
       }
 
@@ -419,6 +438,7 @@ export function handleMediaStream(ws) {
         log("stream STOP (caller hung up / Twilio closed stream)");
         interrupt();
         emitStatus("ended", "Caller hung up / stream stopped");
+        options.onCallEnded?.({ callSid, streamSid, history: [...history], language });
         break;
       }
     }

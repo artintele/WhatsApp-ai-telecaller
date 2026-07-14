@@ -13,6 +13,23 @@ export const config = {
   port: parseInt(process.env.PORT || "3000", 10),
   publicUrl: (process.env.PUBLIC_URL || "").trim().replace(/\/$/, ""),
 
+  // Language the agent greets in before it has heard the caller.
+  // After the first caller turn, the agent follows the caller's language.
+  defaultLanguage: (process.env.DEFAULT_LANGUAGE || "en-IN").trim(),
+
+  // ── Voice Bridge (WhatsApp agent ↔ this telecaller) ──
+  // See whatsapp-agent/docs/VOICE_BRIDGE_CONTRACT.md. All optional: without
+  // them the bridge endpoints reject requests and events are not sent.
+  bridge: {
+    // Bearer token the WhatsApp agent must present on POST /calls, /callbacks.
+    apiKey: required("VOICE_AGENT_API_KEY"),
+    // HMAC key used to sign call.completed events posted back to WhatsApp.
+    webhookSecret: required("VOICE_WEBHOOK_SECRET"),
+    // Default events URL (per-call callback_url in the request overrides it).
+    webhookUrl: (process.env.VOICE_WEBHOOK_URL || "").trim(),
+    orgId: (process.env.VOICE_ORG_ID || "org-demo").trim(),
+  },
+
   sarvam: {
     apiKey: required("SARVAM_API_KEY"),
     sttModel: process.env.SARVAM_STT_MODEL || "saarika:v2.5",
@@ -45,5 +62,6 @@ export function integrationStatus() {
         config.twilio.phoneNumber
     ),
     publicUrl: Boolean(config.publicUrl),
+    bridge: Boolean(config.bridge.apiKey && config.bridge.webhookSecret),
   };
 }
