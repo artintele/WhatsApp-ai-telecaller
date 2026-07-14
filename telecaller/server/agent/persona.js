@@ -24,11 +24,11 @@ export const DEFAULT_AGENT = {
 
 Remember: you're the friendly voice at the front desk — helpful, quick, and human.`,
 
-  // The opening line, spoken the moment the call connects. Pre-written in
-  // casual Hinglish (Devanagari) so it's spoken exactly as-is — NOT pushed
-  // through translation, which would make it stiff and formal.
-  greeting:
-    "हैलो! जी नमस्ते, Priya बात कर रही हूँ। बताइए, मैं आपकी क्या help कर सकती हूँ?",
+  // Custom opening line. Leave empty to use the built-in greeting for the
+  // call's starting language (see languages.js) — recommended, because the
+  // built-ins are pre-written natively per language. If set, it is spoken in
+  // the starting language (translated when needed).
+  greeting: "",
 };
 
 // In-memory current agent config (single-tenant demo).

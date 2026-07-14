@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Telecaller · हिंदी</title>
+    <title>AI Telecaller · English + हिंदी</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap"
@@ -18,7 +18,7 @@
           <span class="logo">🎙️</span>
           <div>
             <h1>AI Telecaller</h1>
-            <p class="tag">Hindi voice · Sarvam × Gemini × Twilio</p>
+            <p class="tag">English + Hindi voice · auto language detect · Sarvam × Gemini × Twilio</p>
           </div>
         </div>
         <div id="health" class="health"></div>
@@ -39,7 +39,7 @@
           <label>Name</label>
           <input id="agentName" type="text" />
 
-          <label>Greeting <span class="hint">(spoken first — auto-translated to Hindi)</span></label>
+          <label>Greeting <span class="hint">(optional — blank uses the built-in greeting for the starting language)</span></label>
           <textarea id="agentGreeting" rows="2"></textarea>
 
           <label>Persona &amp; script</label>
@@ -53,7 +53,7 @@
         <section class="card">
           <h2>Browser demo <span class="hint">no phone needed</span></h2>
           <p class="muted">
-            Talk in Hindi and hear the agent reply. Full pipeline:
+            Talk in English or Hindi — the agent detects your language and replies in it. Full pipeline:
             Sarvam STT → Gemini → Sarvam TTS.
           </p>
           <div class="demo-controls">

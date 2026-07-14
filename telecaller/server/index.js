@@ -18,7 +18,8 @@ import {
   currentSpeakerOptions,
 } from "./models.js";
 import { placeCall, buildStreamTwiml } from "./services/twilio.js";
-import { speechToText, textToSpeechPcm, ensureHindi } from "./services/sarvam.js";
+import { speechToText, textToSpeechPcm, ensureLanguage } from "./services/sarvam.js";
+import { defaultLanguage, resolveLanguage, languageInfo, SUPPORTED } from "./languages.js";
 import { generateReply } from "./services/gemini.js";
 import { pcm16ToWav } from "./audio/mulaw.js";
 import { handleMediaStream } from "./call/mediaStream.js";
@@ -86,27 +87,36 @@ const twimlHandler = (req, res) => {
 app.post("/twiml", twimlHandler);
 app.get("/twiml", twimlHandler);
 
-// ── Browser demo: full Hindi pipeline without a real phone call ──
-// Body: { audioBase64: <wav>, history: [{role,text}] }
+// ── Browser demo: full bilingual pipeline without a real phone call ──
+// Body: { audioBase64: <wav>, history: [{role,text}], language?: "en-IN"|"hi-IN" }
+// The response carries the (possibly switched) active language back to the client.
 app.post("/api/web-demo", async (req, res) => {
   try {
     const { audioBase64, history = [] } = req.body || {};
+    let language = SUPPORTED.includes(req.body?.language)
+      ? req.body.language
+      : defaultLanguage();
     if (!audioBase64) return res.status(400).json({ error: "audioBase64 required" });
 
     const wav = Buffer.from(audioBase64, "base64");
-    const { transcript } = await speechToText(wav, "hi-IN");
+    const { transcript, languageCode } = await speechToText(wav); // auto-detect
+    language = resolveLanguage(languageCode, language);
     if (!transcript) {
-      return res.json({ transcript: "", reply: "", audioBase64: null, history });
+      return res.json({ transcript: "", reply: "", audioBase64: null, history, language });
     }
 
     const newHistory = [...history, { role: "user", text: transcript }];
     const reply = await generateReply({
       systemPrompt: getAgent().systemPrompt,
       history: newHistory,
+      language,
     });
     newHistory.push({ role: "model", text: reply });
 
-    const { pcm, sampleRate } = await textToSpeechPcm(reply, { sampleRate: 22050 });
+    const { pcm, sampleRate } = await textToSpeechPcm(reply, {
+      sampleRate: 22050,
+      languageCode: language,
+    });
     const outWav = pcm16ToWav(pcm, sampleRate);
 
     res.json({
@@ -114,6 +124,7 @@ app.post("/api/web-demo", async (req, res) => {
       reply,
       audioBase64: outWav.toString("base64"),
       history: newHistory,
+      language,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -124,15 +135,20 @@ app.post("/api/web-demo", async (req, res) => {
 app.get("/api/web-demo/greeting", async (_req, res) => {
   try {
     const agent = getAgent();
-    const greetingHi = await ensureHindi(agent.greeting);
-    const { pcm, sampleRate } = await textToSpeechPcm(greetingHi, {
+    const language = defaultLanguage();
+    const greeting = agent.greeting
+      ? await ensureLanguage(agent.greeting, language)
+      : languageInfo(language).greeting;
+    const { pcm, sampleRate } = await textToSpeechPcm(greeting, {
       sampleRate: 22050,
+      languageCode: language,
     });
     const outWav = pcm16ToWav(pcm, sampleRate);
     res.json({
-      reply: greetingHi,
+      reply: greeting,
       audioBase64: outWav.toString("base64"),
-      history: [{ role: "model", text: greetingHi }],
+      history: [{ role: "model", text: greeting }],
+      language,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -170,7 +186,8 @@ server.on("upgrade", (req, socket, head) => {
 
 server.listen(config.port, () => {
   const s = integrationStatus();
-  console.log(`\n🎙️  AI Telecaller (Hindi) running on http://localhost:${config.port}`);
+  console.log(`\n🎙️  AI Telecaller (English + Hindi) running on http://localhost:${config.port}`);
+  console.log(`   Greets in: ${defaultLanguage()} — then follows the caller's language`);
   console.log("   Integrations:");
   console.log(`     Sarvam (STT/TTS): ${s.sarvam ? "✅" : "❌ missing SARVAM_API_KEY"}`);
   console.log(`     Gemini (brain)  : ${s.gemini ? "✅" : "❌ missing GEMINI_API_KEY"}`);
@@ -178,10 +195,11 @@ server.listen(config.port, () => {
   console.log(`     Public URL      : ${s.publicUrl ? config.publicUrl : "❌ set PUBLIC_URL for phone calls"}`);
   console.log("");
 
-  // Pre-warm the greeting translation so the first call has no cold-start delay.
-  if (s.sarvam) {
-    ensureHindi(getAgent().greeting)
-      .then((hi) => console.log(`   Greeting pre-warmed: "${hi}"\n`))
+  // Pre-warm a custom greeting's translation so the first call has no
+  // cold-start delay (built-in greetings need no translation).
+  if (s.sarvam && getAgent().greeting) {
+    ensureLanguage(getAgent().greeting, defaultLanguage())
+      .then((g) => console.log(`   Greeting pre-warmed: "${g}"\n`))
       .catch(() => {});
   }
 });

@@ -3,39 +3,25 @@
 // Uses the REST generateContent endpoint (no SDK needed on Node 18+).
 // ─────────────────────────────────────────────────────────────
 import { config } from "../config.js";
+import { languageInfo, defaultLanguage } from "../languages.js";
 
-// Appended to EVERY system prompt so the agent always talks like a real Indian
-// receptionist on the phone — casual Hinglish — no matter what language the
-// persona is written in. Lets you write the context in plain English and still
-// get natural spoken Hinglish out.
-const HINDI_OUTPUT_DIRECTIVE = `
-
-## HOW YOU TALK — NON-NEGOTIABLE
-You are live on a phone call. Reply the way a friendly Indian receptionist
-actually talks: relaxed, warm, everyday **Hinglish** (natural Hindi–English mix)
-— never formal or literary Hindi, and never full stiff English.
-- Base your sentences in Hindi (Devanagari) and freely mix in the everyday
-  English words Indians really use on calls — write those English words in normal
-  Roman spelling, e.g. sir, ma'am, ok, sorry, thank you, please, appointment,
-  book, available, timing, number, call back, one minute, no problem, sure.
-- Keep it SHORT and human — usually 1 sentence, sometimes 2. Never lecture.
-- Natural fillers make you sound real ("हाँ जी", "जी बिल्कुल", "अरे", "एक मिनट",
-  "कोई बात नहीं", "अच्छा"). Use their name when it fits.
-- Talk like a person, not a script. React, don't announce.
-- No emojis, markdown, bullet points, or symbols — your text becomes speech.
-- Write Hindi numbers as words (e.g. "पाँच सौ"); plain English numbers are fine.`;
+// The per-language speech directive (how the agent talks — Hinglish vs natural
+// Indian English) lives in languages.js and is appended to every system prompt
+// for the language the caller is currently speaking.
 
 /**
  * Generate the agent's next reply.
  * @param {object} params
  * @param {string} params.systemPrompt  persona / script (any language; may be English)
  * @param {Array<{role:'user'|'model', text:string}>} params.history
- * @returns {Promise<string>} reply text (always Hindi)
+ * @param {string} [params.language]  active language (e.g. "hi-IN", "en-IN")
+ * @returns {Promise<string>} reply text in the active language
  */
-export async function generateReply({ systemPrompt, history }) {
+export async function generateReply({ systemPrompt, history, language }) {
   if (!config.gemini.apiKey) throw new Error("GEMINI_API_KEY not configured");
 
-  const effectivePrompt = (systemPrompt || "") + HINDI_OUTPUT_DIRECTIVE;
+  const lang = language || defaultLanguage();
+  const effectivePrompt = (systemPrompt || "") + languageInfo(lang).directive;
 
   const contents = history.map((m) => ({
     role: m.role,
@@ -77,7 +63,9 @@ export async function generateReply({ systemPrompt, history }) {
   const text = parts.map((p) => p.text || "").join(" ").trim();
   if (!text) {
     // Fallback if the model returns nothing (e.g. safety block)
-    return "माफ़ कीजिए, मैं आपकी बात ठीक से समझ नहीं पाई। क्या आप दोबारा बता सकते हैं?";
+    return lang === "hi-IN"
+      ? "माफ़ कीजिए, मैं आपकी बात ठीक से समझ नहीं पाई। क्या आप दोबारा बता सकते हैं?"
+      : "Sorry, I didn't quite catch that. Could you say it again, please?";
   }
   return text;
 }
@@ -92,10 +80,11 @@ export async function generateReply({ systemPrompt, history }) {
  * @param {AbortSignal} [params.signal]  abort to stop generation (barge-in)
  * @returns {AsyncGenerator<string>} text deltas
  */
-export async function* generateReplyStream({ systemPrompt, history, signal }) {
+export async function* generateReplyStream({ systemPrompt, history, language, signal }) {
   if (!config.gemini.apiKey) throw new Error("GEMINI_API_KEY not configured");
 
-  const effectivePrompt = (systemPrompt || "") + HINDI_OUTPUT_DIRECTIVE;
+  const lang = language || defaultLanguage();
+  const effectivePrompt = (systemPrompt || "") + languageInfo(lang).directive;
   const contents = history.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
   const url = `${config.gemini.baseUrl}/models/${config.gemini.model}:streamGenerateContent?alt=sse&key=${config.gemini.apiKey}`;
 
