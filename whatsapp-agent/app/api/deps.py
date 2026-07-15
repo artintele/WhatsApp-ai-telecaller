@@ -290,9 +290,21 @@ def get_automation_engine():
             phone = _phone(org, ctx)
             if not phone:
                 return None
-            return get_voice_client().place_call(CallRequest(
-                request_id=str(uuid.uuid4()), org_id=org, phone=phone,
-                purpose=p.get("purpose", "nurture"), context=_ctx(ctx)))
+
+            def _fire():
+                return get_voice_client().place_call(CallRequest(
+                    request_id=str(uuid.uuid4()), org_id=org, phone=phone,
+                    purpose=p.get("purpose", "nurture"), context=_ctx(ctx)))
+
+            # Optional delay ("call to confirm 60s after the WhatsApp booking") —
+            # in-process timer; durable scheduling moves to Celery with the dialer.
+            delay = int(p.get("delay_seconds") or 0)
+            if delay > 0:
+                import threading
+
+                threading.Timer(delay, _fire).start()
+                return {"scheduled": True, "delay_seconds": delay, "phone": phone}
+            return _fire()
 
         def _request_callback(org, ctx, p):
             phone = _phone(org, ctx)

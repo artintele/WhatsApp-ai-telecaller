@@ -148,6 +148,19 @@ class DbToolsConfig(MutableMapping):
             return default
 
 
+_PACK_ID_NS = uuid.UUID("6ba7b812-9dad-11d1-80b4-00c04fd430c8")  # uuid5 namespace
+
+
+def _rule_uuid(value) -> uuid.UUID | None:
+    """Automation ids arrive either as UUIDs (DB-created) or as deterministic
+    slugs from scenario packs ("pack-org-hospital-0"). Deriving a uuid5 from the
+    slug keeps apply_pack's idempotency working against the UUID primary key."""
+    if not value:
+        return None
+    parsed = _uuid(value)
+    return parsed if parsed is not None else uuid.uuid5(_PACK_ID_NS, str(value))
+
+
 class DbAutomationStore:
     """Smart-Trigger rules over the automations table (same surface as InMemory)."""
 
@@ -166,7 +179,7 @@ class DbAutomationStore:
             return [self._to_rule(r) for r in rows]
 
     def get(self, automation_id: str) -> AutomationRule | None:
-        rid = _uuid(automation_id)
+        rid = _rule_uuid(automation_id)
         if rid is None:
             return None
         with session_scope() as s:
@@ -179,12 +192,15 @@ class DbAutomationStore:
                                 when_event=automation.when, then_action=automation.then,
                                 params=automation.params or {}, enabled=automation.enabled,
                                 match_conditions=automation.match or {})
+            derived = _rule_uuid(automation.id)
+            if derived is not None:
+                row.id = derived
             s.add(row)
             s.flush()
             return self._to_rule(row)
 
     def toggle(self, automation_id: str, enabled: bool) -> AutomationRule | None:
-        rid = _uuid(automation_id)
+        rid = _rule_uuid(automation_id)
         if rid is None:
             return None
         with session_scope() as s:
@@ -196,7 +212,7 @@ class DbAutomationStore:
             return self._to_rule(row)
 
     def delete(self, automation_id: str) -> bool:
-        rid = _uuid(automation_id)
+        rid = _rule_uuid(automation_id)
         if rid is None:
             return False
         with session_scope() as s:

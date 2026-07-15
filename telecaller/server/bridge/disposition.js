@@ -12,6 +12,8 @@ import { config } from "../config.js";
 
 export const DISPOSITIONS = [
   "appointment_booked",
+  "appointment_rescheduled",
+  "appointment_cancelled",
   "demo_requested",
   "enquiry",
   "callback_later",
@@ -23,7 +25,9 @@ const CLASSIFY_PROMPT = `You are a call-QA analyst. You are given the transcript
 between an AI receptionist ("model") and a caller ("user"). The transcript may
 mix Hindi and English. Return ONLY a JSON object, no prose, with exactly:
 {
-  "disposition": one of ${JSON.stringify(DISPOSITIONS)} or null if none fits,
+  "disposition": one of ${JSON.stringify(DISPOSITIONS)} or null if none fits
+    (appointment_rescheduled = an existing appointment moved to a new time;
+     appointment_cancelled = the caller cancelled and nothing was rebooked),
   "intent": a 2-5 word lowercase English label of what the caller wanted, or null,
   "summary": one short English sentence describing how the call went
 }`;

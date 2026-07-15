@@ -17,6 +17,13 @@ from app.automation.engine import Automation
 from app.team.store import Member
 
 ORG = f"it-org-{uuid.uuid4().hex[:8]}"  # isolated tenant per test run
+# contacts.wa_id is GLOBALLY unique (uq_contacts_wa_id), so phone numbers must be
+# fresh per run too — a rerun with fixed numbers would violate the constraint.
+_BASE = 910000000000 + int(uuid.uuid4().hex[:6], 16) % 89999999000
+
+
+def _phone(n: int) -> str:
+    return f"+{_BASE + n}"
 
 
 @pytest.fixture()
@@ -25,7 +32,7 @@ def repo(db):
 
 
 def test_lead_survives_a_new_repo_instance(repo):
-    detail = repo.create_lead(name="IT Lead", phone="+919000000001", org_id=ORG)
+    detail = repo.create_lead(name="IT Lead", phone=_phone(1), org_id=ORG)
     assert detail["stage"] == "new_lead"
     fresh = DbOperatorRepository()  # a "restart"
     got = fresh.get_conversation(detail["id"], org_id=ORG)
@@ -34,15 +41,15 @@ def test_lead_survives_a_new_repo_instance(repo):
 
 
 def test_resolve_dedupes_by_phone(repo):
-    first = repo.resolve_contact_conversation(ORG, "+91 90000-00002", name="Dedupe")
-    again = repo.resolve_contact_conversation(ORG, "919000000002")
+    first = repo.resolve_contact_conversation(ORG, _phone(2)[:3] + " " + _phone(2)[3:8] + "-" + _phone(2)[8:], name="Dedupe")
+    again = repo.resolve_contact_conversation(ORG, _phone(2)[1:])
     assert first["created"] is True
     assert again["created"] is False
     assert again["contact_id"] == first["contact_id"]
 
 
 def test_stage_and_timeline_roundtrip(repo):
-    detail = repo.create_lead(name="Stage", phone="+919000000003", org_id=ORG)
+    detail = repo.create_lead(name="Stage", phone=_phone(3), org_id=ORG)
     repo.set_stage(detail["id"], "contacted", org_id=ORG)
     repo.record_channel_message(detail["id"], channel="voice", direction="inbound",
                                 body="Call completed · appointment_booked", org_id=ORG)
@@ -56,7 +63,7 @@ def test_sequence_enroll_and_anchor(repo):
                           "steps": [{"offset_hours": 0, "text": "hi"},
                                     {"offset_hours": -24, "anchor": "appointment",
                                      "text": "reminder"}]}, org_id=ORG)
-    detail = repo.create_lead(name="Enrollee", phone="+919000000004", org_id=ORG)
+    detail = repo.create_lead(name="Enrollee", phone=_phone(4), org_id=ORG)
     enr = repo.enroll_contact(ORG, detail["contact_id"], f"it-seq-{ORG}",
                               anchor_at="2030-01-02T10:00:00+05:30")
     assert enr is not None and enr["state"] == "active"

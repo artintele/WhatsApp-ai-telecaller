@@ -43,14 +43,17 @@ async def simulate_inbound(conv_id: str, body: SimulateInboundRequest, repo=Depe
     from app.rag.classify import classify
 
     is_support = any(kw in body.text.lower() for kw in _SUPPORT_KEYWORDS)
+    is_buy = bool((message.get("buy_intent") or {}).get("is_buy_intent"))
     conv = repo.get_conversation(conv_id, org_id=operator.org_id)
     is_existing = bool(conv and len(conv.get("messages", [])) > 1)  # had history before this msg
-    if is_support or is_existing:
+    if is_support or is_existing or is_buy:
         contact_id = conv["contact_id"] if conv else None
         automations.dispatch(operator.org_id, "whatsapp_intent", {
             "conv_id": conv_id, "contact_id": contact_id,
             "phone": repo.get_contact_phone(operator.org_id, contact_id),
-            "intent": "support" if is_support else classify(body.text).intent,
+            # buy-intent outranks the generic classifier label: a booking-grade
+            # message is what packs key their confirm-call automations on.
+            "intent": "buy_intent" if is_buy else ("support" if is_support else classify(body.text).intent),
             "is_existing": is_existing,
         })
 
