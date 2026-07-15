@@ -26,6 +26,7 @@ class Broadcast(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "broadcasts"
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     vertical: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # Broadcasts must use an approved template (sent outside the 24h window).
@@ -48,6 +49,8 @@ class Broadcast(UUIDPKMixin, TimestampMixin, Base):
     # Aggregate counters (updated by the engine; per-recipient rows come in Phase 3).
     total_recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # blocked / reported / converted counters (console health rates).
+    stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     delivered_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 

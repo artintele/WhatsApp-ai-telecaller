@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     # App
     app_env: Literal["local", "staging", "production"] = "local"
+    # Console data layer: "mock" (in-memory, tests/demo) or "db" (Postgres,
+    # production — requires DATABASE_URL + `alembic upgrade head`).
+    repo_backend: Literal["mock", "db"] = "mock"
     log_level: str = "INFO"
     app_host: str = "0.0.0.0"
     app_port: int = 8000

@@ -49,6 +49,9 @@ class Conversation(UUIDPKMixin, TimestampMixin, Base):
 
     # Set when handed to a human (state='handoff'); free text agent identifier.
     assigned_to: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # CRM pipeline stage (new_lead -> contacted -> demo_scheduled -> closed_*).
+    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="new_lead",
+                                       server_default="new_lead")
 
     # AI autopilot. When False (human takeover), the inbound loop stays SILENT —
     # no auto-reply is generated/sent; a human replies. Hand-back flips it True.

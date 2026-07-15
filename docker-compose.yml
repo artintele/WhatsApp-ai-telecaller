@@ -23,6 +23,9 @@ x-wa-env: &wa-env
   OPERATOR_USERNAME: ${OPERATOR_USERNAME:-operator}
   OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-local-operator-pass}
   BSP_PROVIDER: ${BSP_PROVIDER:-mock}
+  # Postgres-backed console data layer — the production default in compose
+  # (the DB service is right here). Everything survives restarts.
+  REPO_BACKEND: ${REPO_BACKEND:-db}
   LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}

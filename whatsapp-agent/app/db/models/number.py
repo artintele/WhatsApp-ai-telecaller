@@ -25,6 +25,7 @@ class Number(UUIDPKMixin, TimestampMixin, Base):
 
     # Meta phone-number id and the WhatsApp Business Account it belongs to.
     phone_number_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     waba_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     display_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     label: Mapped[str | None] = mapped_column(String(128), nullable=True)

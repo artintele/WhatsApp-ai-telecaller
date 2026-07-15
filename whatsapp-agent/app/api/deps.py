@@ -15,7 +15,7 @@ from app.core.security import verify_session
 
 SESSION_COOKIE = "operator_session"
 
-_repo: MockOperatorRepository | None = None
+_repo = None  # MockOperatorRepository | DbOperatorRepository (see get_repo)
 
 
 _conversation_control = None
@@ -41,11 +41,18 @@ def get_conversation_control():
     return _conversation_control
 
 
-def get_repo() -> MockOperatorRepository:
-    """Process-wide MOCK repository (prod swaps a DB-backed one with the same surface)."""
+def get_repo():
+    """Process-wide repository. REPO_BACKEND=db selects the Postgres-backed
+    implementation (production); the in-memory MOCK stays the default for
+    tests and keyless demos. Both expose the same method surface."""
     global _repo
     if _repo is None:
-        _repo = MockOperatorRepository(control=get_conversation_control())
+        if get_settings().repo_backend == "db":
+            from app.api.db_repo import DbOperatorRepository
+
+            _repo = DbOperatorRepository(control=get_conversation_control())
+        else:
+            _repo = MockOperatorRepository(control=get_conversation_control())
     return _repo
 
 
@@ -66,9 +73,14 @@ def get_knowledge():
 
         embedder = build_embedder(get_settings())
         if embedder is not None:
-            from app.rag.fetch import InMemoryKnowledgeStore
+            if get_settings().repo_backend == "db":
+                from app.api.prod_stores import PgKnowledge
 
-            _knowledge = (embedder, InMemoryKnowledgeStore())
+                _knowledge = (embedder, PgKnowledge())
+            else:
+                from app.rag.fetch import InMemoryKnowledgeStore
+
+                _knowledge = (embedder, InMemoryKnowledgeStore())
         else:
             from app.api.mock_knowledge import build_mock_knowledge
 
@@ -227,16 +239,29 @@ _automation_engine = None
 
 
 def get_automation_store():
-    """Process-wide Smart-Trigger store, seeded with one demo automation."""
+    """Process-wide Smart-Trigger store. DB-backed in production (REPO_BACKEND=db);
+    in-memory (seeded with one demo automation) otherwise."""
     global _automation_store
     if _automation_store is None:
         from app.automation import Automation, InMemoryAutomationStore
 
-        store = InMemoryAutomationStore()
-        store.add(Automation(id="auto-demo", org_id=get_settings().operator_org_id,
-                             name="Onboard new leads", when="new_lead", then="start_sequence",
-                             params={"sequence_key": "incomplete_form_nudge"}))
-        _automation_store = store
+        if get_settings().repo_backend == "db":
+            from app.api.prod_stores import DbAutomationStore
+
+            store = DbAutomationStore()
+            # First boot of a fresh org: install the same default the demo has.
+            if not store.list(get_settings().operator_org_id):
+                store.add(Automation(id="", org_id=get_settings().operator_org_id,
+                                     name="Onboard new leads", when="new_lead",
+                                     then="start_sequence",
+                                     params={"sequence_key": "incomplete_form_nudge"}))
+            _automation_store = store
+        else:
+            store = InMemoryAutomationStore()
+            store.add(Automation(id="auto-demo", org_id=get_settings().operator_org_id,
+                                 name="Onboard new leads", when="new_lead", then="start_sequence",
+                                 params={"sequence_key": "incomplete_form_nudge"}))
+            _automation_store = store
     return _automation_store
 
 
@@ -326,10 +351,15 @@ _tools_config: dict | None = None
 
 def get_tools_config() -> dict:
     """Process-wide per-org Neural-Engine tool config (enabled flags + settings).
-    Prod: a tools_config table. AI Calling is intentionally absent (separate agent)."""
+    DB-backed (on the org profile row) in production; in-memory otherwise."""
     global _tools_config
     if _tools_config is None:
-        _tools_config = {}
+        if get_settings().repo_backend == "db":
+            from app.api.prod_stores import DbToolsConfig
+
+            _tools_config = DbToolsConfig(get_business_profiles())
+        else:
+            _tools_config = {}
     return _tools_config
 
 
@@ -337,8 +367,17 @@ _business_profiles: dict | None = None
 
 
 def get_business_profiles() -> dict:
-    """Process-wide MOCK org -> business profile map (prod: business_profiles table)."""
+    """Process-wide org -> business profile map. DB-backed in production
+    (business_profiles table; buy-intent tuning hydrated + mirrored there too);
+    the MOCK dict below otherwise."""
     global _business_profiles
+    if _business_profiles is None and get_settings().repo_backend == "db":
+        from app.api.prod_stores import DbBusinessProfiles, hydrate_buy_intent
+
+        profiles = DbBusinessProfiles()
+        hydrate_buy_intent(profiles)
+        _business_profiles = profiles
+        return _business_profiles
     if _business_profiles is None:
         _business_profiles = {
             "org-demo": {
@@ -458,13 +497,29 @@ def get_team_store():
     (env credentials) + demo reps. Prod swaps a DbTeamStore with the same surface."""
     global _team_store
     if _team_store is None:
-        from app.team import InMemoryTeamStore, seed_team_store
-
         s = get_settings()
-        store = InMemoryTeamStore()
-        seed_team_store(store, owner_username=s.operator_username,
-                        owner_password=s.operator_password, org_id=s.operator_org_id)
-        _team_store = store
+        if s.repo_backend == "db":
+            from app.api.prod_stores import DbTeamStore
+            from app.core.security import hash_password
+            from app.team import Member
+
+            store = DbTeamStore()
+            # Seed only the owner login on first boot — real teams are invited,
+            # not demo-seeded, in production.
+            if store.get_by_username(s.operator_username) is None:
+                store.add(Member(
+                    id="", org_id=s.operator_org_id, username=s.operator_username,
+                    role="owner", name="Owner",
+                    password_hash=hash_password(s.operator_password)
+                    if s.operator_password else ""))
+            _team_store = store
+        else:
+            from app.team import InMemoryTeamStore, seed_team_store
+
+            store = InMemoryTeamStore()
+            seed_team_store(store, owner_username=s.operator_username,
+                            owner_password=s.operator_password, org_id=s.operator_org_id)
+            _team_store = store
     return _team_store
 
 

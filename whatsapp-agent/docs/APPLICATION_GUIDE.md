@@ -319,12 +319,13 @@ you commit, and a banner after ("Imported N · skipped M").
 The full relational schema is real and migration-managed. What runs in tests/demo
 vs. what needs real infrastructure:
 
-| Surface | In tests / demo | Production target |
+| Surface | In tests / demo | Production (`REPO_BACKEND=db`) |
 |---|---|---|
-| Console API (conversations, leads, pipeline, sequences, templates, broadcasts, triggers) | in-memory repository (deterministic, offline) | DB-backed repo over the same models (`alembic upgrade head`) |
+| Console API (conversations, leads, pipeline, sequences, templates, broadcasts, triggers) | in-memory repository (deterministic, offline) | **Built**: `DbOperatorRepository` (app/api/db_repo.py) over the migrated schema |
 | RAG knowledge base | in-memory embedder/store (`LLM_PROVIDER=mock`) | Postgres + pgvector, real Gemini embeddings |
 | Sequencer / broadcaster fan-out | synchronous, single-process | Celery + Redis workers |
-| Smart Triggers store | in-memory (seeded) | `automations` table |
+| Smart Triggers store | in-memory (seeded) | **Built**: `DbAutomationStore` over the `automations` table |
+| Team / AI config / tools / buy-intent tuning | in-memory dicts | **Built**: `prod_stores.py` over `team_members` / `business_profiles` |
 | Sessions / CSRF | in-process | Redis-backed |
 
 Because every external dep is behind an interface, flipping the env vars

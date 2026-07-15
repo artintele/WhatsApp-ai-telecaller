@@ -36,6 +36,7 @@ class Sequence(UUIDPKMixin, TimestampMixin, Base):
 
     # Stable machine key (e.g. 'edu_demo_nurture') plus a human label.
     key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     vertical: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -60,6 +61,11 @@ class SequenceEnrollment(UUIDPKMixin, TimestampMixin, Base):
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Appointment-anchored reminders: schedule holds each step's fire time;
+    # anchor_at is the appointment the negative offsets count back from.
+    anchor_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    schedule: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
 
     __table_args__ = (
         UniqueConstraint(
