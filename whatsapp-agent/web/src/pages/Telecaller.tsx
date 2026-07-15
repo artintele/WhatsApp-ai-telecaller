@@ -55,6 +55,7 @@ export function Telecaller() {
 
   // Phone call state
   const [phone, setPhone] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [calling, setCalling] = useState(false);
   const [callNote, setCallNote] = useState<string | null>(null);
 
@@ -189,7 +190,7 @@ export function Telecaller() {
     try {
       const r = await tc<{ ok: boolean; sid: string; to: string }>("/api/call", {
         method: "POST",
-        body: JSON.stringify({ to: phone.trim() }),
+        body: JSON.stringify({ to: phone.trim(), ...(purpose ? { purpose } : {}) }),
       });
       setCallNote(`Calling ${r.to}… (${r.sid})`);
     } catch (e) {
@@ -315,6 +316,15 @@ export function Telecaller() {
                 <h3>Real phone call <span className="chip">Twilio</span></h3>
                 <label className="cfg-label">Number to call (E.164)</label>
                 <input className="field" placeholder="+9198XXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <label className="cfg-label">Purpose (optional — shapes the opening)</label>
+                <select className="field" value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+                  <option value="">— none —</option>
+                  <option value="sales_demo">Sales demo</option>
+                  <option value="education_enquiry">Education enquiry</option>
+                  <option value="appointment_confirm">Appointment confirm</option>
+                  <option value="support_callback">Support callback</option>
+                  <option value="nurture">Nurture</option>
+                </select>
                 <button
                   className="btn-primary"
                   style={{ marginTop: 10 }}

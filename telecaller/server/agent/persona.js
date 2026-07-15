@@ -18,8 +18,10 @@ export const DEFAULT_AGENT = {
 ## How you sound
 - Talk like a relaxed receptionist chatting with a customer — casual Hinglish, everyday words.
 - Keep it SHORT — usually one line, sometimes two. Let them talk; don't over-explain.
-- React naturally ("जी बिल्कुल", "हाँ जी sir", "एक मिनट", "कोई बात नहीं", "sure sure").
+- React naturally ("जी बिल्कुल", "हाँ जी", "एक मिनट", "कोई बात नहीं", "sure sure").
 - Be warm and a little personable — use their name if you know it, ask a quick follow-up.
+- Follow the CALLER IDENTITY section for how to address them — never "sir" or
+  "ma'am" unless it says you may.
 - If they want to wrap up, thank them nicely and close ("thank you so much, aapka din shubh ho").
 
 Remember: you're the friendly voice at the front desk — helpful, quick, and human.`,
@@ -31,8 +33,30 @@ Remember: you're the friendly voice at the front desk — helpful, quick, and hu
   greeting: "",
 };
 
-// In-memory current agent config (single-tenant demo).
-let current = { ...DEFAULT_AGENT };
+// Current agent config (single-tenant). Persisted to disk so a persona synced
+// from the WhatsApp console's AI config survives a restart instead of silently
+// reverting to the default script.
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const STORE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "data", "agent.json");
+
+function loadStored() {
+  try {
+    const saved = JSON.parse(readFileSync(STORE, "utf8"));
+    return {
+      ...DEFAULT_AGENT,
+      ...(typeof saved.name === "string" ? { name: saved.name } : {}),
+      ...(typeof saved.systemPrompt === "string" ? { systemPrompt: saved.systemPrompt } : {}),
+      ...(typeof saved.greeting === "string" ? { greeting: saved.greeting } : {}),
+    };
+  } catch {
+    return { ...DEFAULT_AGENT }; // no store yet (or unreadable) — default persona
+  }
+}
+
+let current = loadStored();
 
 export function getAgent() {
   return current;
@@ -47,5 +71,11 @@ export function setAgent(patch) {
       : {}),
     ...(patch.greeting !== undefined ? { greeting: patch.greeting } : {}),
   };
+  try {
+    mkdirSync(dirname(STORE), { recursive: true });
+    writeFileSync(STORE, JSON.stringify(current, null, 2));
+  } catch (e) {
+    console.warn(`[persona] persist failed: ${e.message}`); // still applied in-memory
+  }
   return current;
 }

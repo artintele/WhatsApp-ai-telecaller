@@ -77,7 +77,12 @@ def upsert_profile(body: ProfileIn, operator: OperatorOut = Depends(require_oper
     merged = dict(profiles.get(operator.org_id, {}))
     merged.update(body.model_dump(exclude_unset=True))
     profiles[operator.org_id] = merged
-    return {"org_id": operator.org_id, **merged}
+    # One AI config for the whole platform: mirror it onto the voice telecaller.
+    from app.core.config import get_settings
+    from app.integrations.voice_bridge.persona_sync import sync_voice_persona
+
+    voice_synced = sync_voice_persona(merged, get_settings())
+    return {"org_id": operator.org_id, "voice_synced": voice_synced, **merged}
 
 
 @router.get("/onboarding/profile")
@@ -125,7 +130,12 @@ def apply_sector_pack(sector_key: str, operator: OperatorOut = Depends(require_o
     from app.sales.buy_intent import set_org_hot_terms
 
     set_org_hot_terms(operator.org_id, pack.hot_signals + pack.keywords)
-    return {"org_id": operator.org_id, **profile}
+    # One AI config for the whole platform: mirror it onto the voice telecaller.
+    from app.core.config import get_settings
+    from app.integrations.voice_bridge.persona_sync import sync_voice_persona
+
+    voice_synced = sync_voice_persona(profile, get_settings())
+    return {"org_id": operator.org_id, "voice_synced": voice_synced, **profile}
 
 
 @router.post("/onboarding/ingest/text")
