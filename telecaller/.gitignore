@@ -20,3 +20,6 @@ recordings/
 *.wav
 *.mp3
 tmp/
+
+# Runtime state (persona synced from the WhatsApp console)
+data/

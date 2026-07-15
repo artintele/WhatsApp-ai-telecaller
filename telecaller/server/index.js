@@ -19,13 +19,13 @@ import {
 } from "./models.js";
 import { placeCall, buildStreamTwiml } from "./services/twilio.js";
 import { speechToText, textToSpeechPcm, ensureLanguage } from "./services/sarvam.js";
-import { defaultLanguage, resolveLanguage, languageInfo, SUPPORTED } from "./languages.js";
+import { defaultLanguage, refineLanguage, languageInfo, SUPPORTED } from "./languages.js";
 import { generateReply } from "./services/gemini.js";
 import { pcm16ToWav } from "./audio/mulaw.js";
 import { handleMediaStream } from "./call/mediaStream.js";
 import { callBus } from "./call/bus.js";
-import { bridgeRouter, registerInbound, finalizeInbound } from "./bridge/api.js";
-import { attachTranscript, findByCallSid } from "./call/registry.js";
+import { bridgeRouter, registerInbound, finalizeInbound, CALL_PURPOSES } from "./bridge/api.js";
+import { attachTranscript, findByCallSid, registerCall, bindCallSid } from "./call/registry.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -90,8 +90,23 @@ app.post("/api/call", async (req, res) => {
         .status(400)
         .json({ error: "Provide a valid E.164 number, e.g. +9198XXXXXXXX" });
     }
-    const result = await placeCall(to);
-    res.json({ ok: true, ...result });
+    // Optional purpose: shapes the agent's opening (same effect as a
+    // bridge-placed call) and makes the outcome reportable to WhatsApp.
+    const purpose = (req.body?.purpose || "").trim() || null;
+    if (purpose && !CALL_PURPOSES.includes(purpose)) {
+      return res.status(400).json({ error: `purpose must be one of ${CALL_PURPOSES.join(", ")}` });
+    }
+    const entry = registerCall({
+      orgId: config.bridge.orgId,
+      phone: to,
+      direction: "outbound",
+      purpose,
+      startLanguage: defaultLanguage(),
+    });
+    const statusCallback = config.publicUrl ? `${config.publicUrl}/twilio/status` : undefined;
+    const result = await placeCall(to, { statusCallback });
+    bindCallSid(entry, result.sid);
+    res.json({ ok: true, purpose, ...result });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -124,7 +139,7 @@ app.post("/api/web-demo", async (req, res) => {
 
     const wav = Buffer.from(audioBase64, "base64");
     const { transcript, languageCode } = await speechToText(wav); // auto-detect
-    language = resolveLanguage(languageCode, language);
+    language = refineLanguage(transcript, languageCode, language);
     if (!transcript) {
       return res.json({ transcript: "", reply: "", audioBase64: null, history, language });
     }

@@ -29,7 +29,9 @@ import {
 import { speechToText, textToSpeechPcm, ensureLanguage } from "../services/sarvam.js";
 import { generateReplyStream } from "../services/gemini.js";
 import { getAgent } from "../agent/persona.js";
-import { defaultLanguage, resolveLanguage, languageInfo } from "../languages.js";
+import { extractName, guessGender, askedForName, identityDirective } from "../agent/caller.js";
+import { defaultLanguage, refineLanguage, languageInfo } from "../languages.js";
+import { FILLERS, FILLER_DELAYS, FILLER_PROBABILITY, classifyTurn, pickFiller, fillerEligible } from "./fillers.js";
 import { emitTranscript, emitStatus } from "./bus.js";
 
 // Frame geometry: Twilio streams 20ms μ-law frames @ 8kHz = 160 samples/bytes.
@@ -61,34 +63,31 @@ const SENTENCE_ENDER = /[।.?!]/;
 // to start — masks LLM+TTS latency so the caller never hears dead air.
 // Always English regardless of call language: that's how bilingual Indians
 // actually talk ("Okay, one minute…" mid-Hindi is natural code-switching).
-const FILLER_PHRASES = [
-  "Okay, let me check.", "Sure, one moment.", "Right, let me see.",
-  "Okay.", "Let me check that for you.", "Got it, one sec.",
-  "Sure.", "Let me just check.",
-];
-// Caller turns that must get a direct answer, never a stall ("Sure, one
-// moment" in reply to "bye" sounds absurd).
-const NO_FILLER_FIRST_WORDS = new Set([
-  "hello", "hi", "hey", "namaste", "namaskar", "yes", "no", "okay", "ok",
-  "yeah", "yup", "thanks", "thank", "bye", "goodbye", "hmm", "haan", "ji",
-  "accha", "acha", "theek",
-]);
-const FILLER_DELAY_MS = 800; // fast replies never get a canned clip at all
+// WHICH clip plays is decided per turn by call/fillers.js: the caller's last
+// turn is classified (statement / open question / look-it-up) and a filler of
+// the matching kind is picked, with recency memory — like a human, an "okay
+// okay" for information and a "let me just check once" for a price question.
 
-let fillerClips = null; // Buffer[] of 8kHz μ-law audio
+let fillerClips = null; // Buffer[] of 8kHz μ-law audio, parallel to FILLERS
 let fillerRendering = false;
 async function ensureFillerClips() {
   if (fillerClips || fillerRendering) return;
   fillerRendering = true;
   try {
     const clips = [];
-    for (const ph of FILLER_PHRASES) {
-      const { pcm, sampleRate } = await textToSpeechPcm(ph, {
-        sampleRate: 8000,
-        languageCode: "en-IN",
-      });
-      const pcm8k = sampleRate === 8000 ? pcm : resamplePcm16(pcm, sampleRate, 8000);
-      clips.push(pcm16ToMulawBuffer(pcm8k));
+    const BATCH = 5; // parallel TTS, but gentle on Sarvam rate limits
+    for (let i = 0; i < FILLERS.length; i += BATCH) {
+      const rendered = await Promise.all(
+        FILLERS.slice(i, i + BATCH).map(async ({ text: ph }) => {
+          const { pcm, sampleRate } = await textToSpeechPcm(ph, {
+            sampleRate: 8000,
+            languageCode: "en-IN",
+          });
+          const pcm8k = sampleRate === 8000 ? pcm : resamplePcm16(pcm, sampleRate, 8000);
+          return pcm16ToMulawBuffer(pcm8k);
+        })
+      );
+      clips.push(...rendered);
     }
     fillerClips = clips;
     console.log(`[fillers] ${clips.length} backchannel clips pre-rendered`);
@@ -96,16 +95,6 @@ async function ensureFillerClips() {
     fillerRendering = false; // allow a retry on the next call
     console.warn(`[fillers] prerender failed: ${e.message}`);
   }
-}
-
-function fillerEligible(lastUserText, userTurns) {
-  if (userTurns <= 1) return false; // never stall the opening exchange
-  const lower = (lastUserText || "").toLowerCase();
-  if (/bye|thank|see you|that's all|nothing else|no more/.test(lower)) return false;
-  const words = lower.split(/\s+/).filter(Boolean);
-  if (words.length < 3) return false; // trivial turn — answer directly
-  if (NO_FILLER_FIRST_WORDS.has(words[0].replace(/[.,!?:;।]+$/, ""))) return false;
-  return true;
 }
 
 export function handleMediaStream(ws, options = {}) {
@@ -117,6 +106,10 @@ export function handleMediaStream(ws, options = {}) {
   // every turn's detected language becomes the reply language.
   let language = options.startLanguage || defaultLanguage();
   let userTurns = 0; // real caller turns — gates the stall fillers
+  // Who's on the line. No sir/ma'am until we have a name; gender is guessed
+  // from the name (agent/caller.js) and only a confident guess unlocks it.
+  const caller = { name: null, gender: null };
+  const recentFillers = []; // last few clip indices — don't repeat
   // When the call was placed by the WhatsApp agent, the bridge registry carries
   // its purpose + context — surfaced to the LLM so the agent knows why it called.
   let contextPrompt = "";
@@ -251,7 +244,7 @@ export function handleMediaStream(ws, options = {}) {
     try {
       await synthAndEnqueue(text, ctrl.signal);
     } catch (err) {
-      if (err.name !== "AbortError") emitStatus("error", `TTS failed: ${err.message}`);
+      if (err.name !== "AbortError") emitStatus("error", `TTS failed: ${err.message}`, streamSid);
     }
     if (!ctrl.signal.aborted) {
       genDone = true;
@@ -269,18 +262,31 @@ export function handleMediaStream(ws, options = {}) {
     currentAbort = ctrl;
     const t0 = Date.now();
 
-    // Human-ness: if the real reply hasn\'t started within FILLER_DELAY_MS,
-    // bridge the silence with a short pre-rendered "Okay, one moment…" clip.
+    // Human-ness: if the real reply hasn't started quickly enough, bridge the
+    // silence with a pre-rendered clip — one that FITS the turn: an ack for a
+    // statement, a thinking sound for an open question, a "let me check" for
+    // something we'd look up. Acks fire sooner (a reaction); checks take a
+    // beat longer (she "turned to look").
     const lastUser = history.length ? history[history.length - 1].text : "";
-    if (fillerClips?.length && fillerEligible(lastUser, userTurns)) {
+    if (
+      fillerClips?.length &&
+      fillerEligible(lastUser, userTurns) &&
+      Math.random() < FILLER_PROBABILITY // don't narrate every pause
+    ) {
+      const cat = classifyTurn(lastUser);
       setTimeout(() => {
         if (ctrl.signal.aborted || firstFrameSent || !agentSpeaking) return;
-        const clip = fillerClips[Math.floor(Math.random() * fillerClips.length)];
+        const idx = pickFiller(cat, recentFillers);
+        recentFillers.push(idx);
+        if (recentFillers.length > 4) recentFillers.shift();
+        const clip = fillerClips[idx];
+        if (!clip) return;
+        log(`filler [${cat}]: "${FILLERS[idx].text}"`);
         for (let i = 0; i < clip.length; i += FRAME_BYTES) {
           playQueue.push(clip.subarray(i, Math.min(i + FRAME_BYTES, clip.length)));
         }
         startPlayback();
-      }, FILLER_DELAY_MS);
+      }, FILLER_DELAYS[cat] ?? 800);
     }
     let full = "";
     let buffer = "";
@@ -289,7 +295,7 @@ export function handleMediaStream(ws, options = {}) {
 
     try {
       for await (const delta of generateReplyStream({
-        systemPrompt: agent.systemPrompt + contextPrompt,
+        systemPrompt: agent.systemPrompt + contextPrompt + identityDirective(caller),
         history,
         language,
         signal: ctrl.signal,
@@ -328,7 +334,7 @@ export function handleMediaStream(ws, options = {}) {
     } catch (err) {
       if (err.name !== "AbortError") {
         log("stream ERROR:", err.message);
-        emitStatus("error", err.message);
+        emitStatus("error", err.message, streamSid);
       }
     }
 
@@ -339,7 +345,7 @@ export function handleMediaStream(ws, options = {}) {
     const reply = full.trim();
     if (reply) {
       history.push({ role: "model", text: reply });
-      emitTranscript("agent", reply);
+      emitTranscript("agent", reply, streamSid);
       log(`reply "${reply}" | first audio in ${firstAudioMs || "-"}ms`);
     }
   }
@@ -368,10 +374,10 @@ export function handleMediaStream(ws, options = {}) {
       const t0 = Date.now();
       const wav = pcm16ToWav(pcm, 8000);
       const { transcript, languageCode } = await speechToText(wav); // auto-detect
-      const next = resolveLanguage(languageCode, language);
+      const next = refineLanguage(transcript, languageCode, language);
       if (next !== language) {
         log(`language switch: ${language} -> ${next}`);
-        emitStatus("language", `Caller speaking ${languageInfo(next).label}`);
+        emitStatus("language", `Caller speaking ${languageInfo(next).label}`, streamSid);
         language = next;
       }
       log(`turn: captured ${captureSec}s -> STT [${language}] "${transcript}" (${Date.now() - t0}ms)`);
@@ -380,16 +386,29 @@ export function handleMediaStream(ws, options = {}) {
         processing = false;
         return;
       }
-      emitTranscript("user", transcript);
+      emitTranscript("user", transcript, streamSid);
       history.push({ role: "user", text: transcript });
       userTurns++;
+
+      // Identity: fish the caller's name out of what they just said. A bare
+      // short reply also counts when our previous line asked for the name.
+      if (!caller.name) {
+        const lastAgent = [...history].reverse().find((m) => m.role === "model")?.text;
+        const name = extractName(transcript, { agentAskedName: askedForName(lastAgent) });
+        if (name) {
+          caller.name = name;
+          caller.gender = guessGender(name);
+          log(`caller identified: ${name} (${caller.gender || "gender unknown — staying neutral"})`);
+          emitStatus("caller", `Caller: ${name}${caller.gender ? ` (${caller.gender})` : ""}`, streamSid);
+        }
+      }
 
       processing = false;
       await respond();
     } catch (err) {
       processing = false;
       log("ERROR in turn:", err.message);
-      emitStatus("error", err.message);
+      emitStatus("error", err.message, streamSid);
     }
   }
 
@@ -408,6 +427,17 @@ export function handleMediaStream(ws, options = {}) {
         void ensureFillerClips(); // warm the stall clips while we greet
         const entry = callSid ? options.lookup?.(callSid) : null;
         if (entry?.startLanguage) language = entry.startLanguage;
+        // If the WhatsApp bridge already knows who we're calling, start with
+        // their name (and a gender guess) instead of asking on the phone.
+        const knownName =
+          entry?.context?.fields?.name ||
+          entry?.context?.fields?.customer_name ||
+          entry?.context?.fields?.full_name;
+        if (knownName) {
+          caller.name = String(knownName).trim();
+          caller.gender = guessGender(caller.name);
+          log(`caller known from bridge: ${caller.name} (${caller.gender || "gender unknown"})`);
+        }
         if (entry?.purpose || entry?.context?.summary) {
           contextPrompt = `\n\n## THIS CALL'S CONTEXT (from the WhatsApp conversation)\n`;
           if (entry.purpose) contextPrompt += `- Purpose of this call: ${entry.purpose.replace(/_/g, " ")}\n`;
@@ -417,13 +447,13 @@ export function handleMediaStream(ws, options = {}) {
           }
           contextPrompt += `You called them (outbound) — open naturally for that purpose.`;
         }
-        emitStatus("connected", `Stream ${streamSid} started (${languageInfo(language).label} greeting)`);
+        emitStatus("connected", `Stream ${streamSid} started (${languageInfo(language).label} greeting)`, streamSid);
         const tg = Date.now();
         const greeting = agent.greeting
           ? await ensureLanguage(agent.greeting, language)
           : languageInfo(language).greeting;
         history.push({ role: "model", text: greeting });
-        emitTranscript("agent", greeting);
+        emitTranscript("agent", greeting, streamSid);
         log(`greeting ready in ${Date.now() - tg}ms [${language}]: "${greeting}"`);
         await speakOnce(greeting);
         break;
@@ -449,7 +479,7 @@ export function handleMediaStream(ws, options = {}) {
               bargeInCount++;
               if (bargeInCount >= BARGEIN_FRAMES) {
                 log("barge-in — caller interrupted");
-                emitStatus("bargein", "Caller interrupted the agent");
+                emitStatus("bargein", "Caller interrupted the agent", streamSid);
                 interrupt();
                 // Capture the caller from their very first word (pre-roll).
                 inSpeech = true;
@@ -522,7 +552,7 @@ export function handleMediaStream(ws, options = {}) {
       case "stop": {
         log("stream STOP (caller hung up / Twilio closed stream)");
         interrupt();
-        emitStatus("ended", "Caller hung up / stream stopped");
+        emitStatus("ended", "Caller hung up / stream stopped", streamSid);
         options.onCallEnded?.({ callSid, streamSid, history: [...history], language });
         break;
       }
@@ -532,7 +562,7 @@ export function handleMediaStream(ws, options = {}) {
   ws.on("close", () => {
     interrupt();
     log("WebSocket closed");
-    emitStatus("closed", "WebSocket closed");
+    emitStatus("closed", "WebSocket closed", streamSid);
     // A close without a "stop" frame still ends the call — report it once
     // (attachTranscript is idempotent; finalize is guarded by markCompleted).
     options.onCallEnded?.({ callSid, streamSid, history: [...history], language });
@@ -540,6 +570,6 @@ export function handleMediaStream(ws, options = {}) {
   ws.on("error", (e) => {
     interrupt();
     log("WS error:", e.message);
-    emitStatus("error", `WS error: ${e.message}`);
+    emitStatus("error", `WS error: ${e.message}`, streamSid);
   });
 }

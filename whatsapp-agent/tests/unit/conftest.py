@@ -20,7 +20,9 @@ import pytest
 # vars take precedence over the `.env` file in pydantic-settings, so setting these
 # to "" makes the suite behave as a clean checkout regardless of host.
 os.environ["BSP_PROVIDER"] = "mock"
-for _key in ("GEMINI_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "SARVAM_API_KEY"):
+os.environ["VOICE_PROVIDER"] = "mock"  # a dev .env with "http" must not leak in
+for _key in ("GEMINI_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "SARVAM_API_KEY",
+             "VOICE_AGENT_BASE_URL", "VOICE_AGENT_API_KEY"):
     os.environ[_key] = ""
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://u:p@localhost/wa")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
