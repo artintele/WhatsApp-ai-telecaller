@@ -56,7 +56,7 @@ gate the call itself — only any WhatsApp message a trigger sends afterwards.
 | `outcome` | `completed`\|`no_answer`\|`busy`\|`failed`\|`voicemail` (req) | |
 | `agent` | `ai`\|`human` (req) | disclosed-AI provenance |
 | `duration_seconds` | int | |
-| `disposition` | `appointment_booked`\|`demo_requested`\|`enquiry`\|`callback_later`\|`not_interested`\|`info_provided`\|null | drives Stage-4 packs |
+| `disposition` | `appointment_booked`\|`appointment_rescheduled`\|`appointment_cancelled`\|`demo_requested`\|`enquiry`\|`callback_later`\|`not_interested`\|`info_provided`\|null | drives Stage-4 packs |
 | `intent` | string\|null | drives the `voice_intent` trigger (Stage 3) |
 | `transcript_summary` | string\|null | short line for the unified timeline |
 | `structured` | object | vertical fields, e.g. `{appointment_time, department, product}` |

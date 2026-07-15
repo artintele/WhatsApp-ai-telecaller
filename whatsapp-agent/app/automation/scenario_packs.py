@@ -43,6 +43,18 @@ PACKS: dict[str, Pack] = {
             "name": "Confirm + remind booked appointments", "when": "call_completed",
             "then": "start_sequence", "params": {"sequence_key": "appt_confirm_reminders"},
             "match": {"disposition": "appointment_booked"},
+        }, {
+            # A booking-grade WhatsApp message -> the AI calls back shortly after
+            # to confirm by voice (purpose-led opening on the telecaller side).
+            "name": "Confirm bookings with a follow-up call", "when": "whatsapp_intent",
+            "then": "place_call",
+            "params": {"purpose": "appointment_confirm", "delay_seconds": 60},
+            "match": {"intent": "buy_intent"},
+        }, {
+            # The caller cancelled on the phone -> stop the confirm/reminder drip.
+            "name": "Stop reminders on cancellation", "when": "call_completed",
+            "then": "stop_sequence", "params": {},
+            "match": {"disposition": "appointment_cancelled"},
         }],
     ),
     "sales": Pack(

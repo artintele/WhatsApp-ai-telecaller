@@ -6,6 +6,8 @@ const { classifyCall, DISPOSITIONS } = await import("../server/bridge/dispositio
 test("dispositions mirror the WhatsApp contract vocabulary", () => {
   assert.deepEqual(DISPOSITIONS, [
     "appointment_booked",
+    "appointment_rescheduled",
+    "appointment_cancelled",
     "demo_requested",
     "enquiry",
     "callback_later",

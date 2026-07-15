@@ -64,7 +64,8 @@ def test_list_and_enable_pack_is_idempotent():
     assert {"hospital", "sales", "education", "generic"} <= set(packs)
 
     r1 = c.post("/api/scenario-packs/hospital/enable")
-    assert r1.status_code == 201 and r1.json()["automations_created"] == 1
+    # confirm-on-booked + confirm-call-after-chat-booking + stop-on-cancellation
+    assert r1.status_code == 201 and r1.json()["automations_created"] == 3
     # Now shows enabled, and re-enabling creates nothing new.
     assert next(p for p in c.get("/api/scenario-packs").json() if p["key"] == "hospital")["enabled"]
     r2 = c.post("/api/scenario-packs/hospital/enable")
