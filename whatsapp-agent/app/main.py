@@ -49,6 +49,17 @@ configure_logging(settings.log_level)
 
 app = FastAPI(title="WhatsApp AI Sales Agent", version="0.7.0")
 
+
+@app.on_event("startup")
+def _hydrate_production_stores() -> None:
+    """Production (REPO_BACKEND=db): load persisted tuning (buy-intent threshold /
+    hot terms) and install the persistence hook BEFORE the first request, so a
+    tuning change made right after boot is never lost."""
+    if settings.repo_backend == "db":
+        from app.api.deps import get_business_profiles
+
+        get_business_profiles()  # hydrates buy-intent + installs the persist hook
+
 # Cross-cutting inbound defense on all public endpoints (rate limit + lists).
 # Signature-verified webhooks are exempt from per-IP limiting (see middleware).
 app.add_middleware(ProtectionMiddleware, protector=get_protector(),

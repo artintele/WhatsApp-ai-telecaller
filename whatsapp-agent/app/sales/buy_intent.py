@@ -77,11 +77,22 @@ class RuleBasedBuyIntentScorer:
 
 _ORG_THRESHOLD: dict[str, float] = {}
 
+# Optional persistence hook (production): called as hook(org_id, {"threshold":..}
+# or {"hot_terms":[..]}) after every tuning change so it survives restarts.
+_persist_hook = None
+
+
+def set_persist_hook(hook) -> None:
+    global _persist_hook
+    _persist_hook = hook
+
 
 def set_org_threshold(org_id: str, threshold: float) -> float:
     if not 0.0 <= threshold <= 1.0:
         raise ValueError("threshold must be between 0.0 and 1.0")
     _ORG_THRESHOLD[org_id] = float(threshold)
+    if _persist_hook is not None:
+        _persist_hook(org_id, {"threshold": _ORG_THRESHOLD[org_id]})
     return _ORG_THRESHOLD[org_id]
 
 
@@ -104,6 +115,8 @@ _SECTOR_BOOST = 0.4
 
 def set_org_hot_terms(org_id: str, terms: list[str]) -> None:
     _ORG_HOT_TERMS[org_id] = [t.lower() for t in terms if t]
+    if _persist_hook is not None:
+        _persist_hook(org_id, {"hot_terms": _ORG_HOT_TERMS[org_id]})
 
 
 def clear_hot_terms() -> None:

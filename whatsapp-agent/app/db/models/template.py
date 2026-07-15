@@ -24,6 +24,7 @@ class Template(UUIDPKMixin, TimestampMixin, Base):
 
     # WhatsApp template name (unique per language).
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     language: Mapped[str] = mapped_column(String(16), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False)
     # Vertical owner, or NULL if shared across verticals.
@@ -36,6 +37,8 @@ class Template(UUIDPKMixin, TimestampMixin, Base):
     components: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     # Template id assigned by Meta/360dialog after approval.
     provider_template_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Quality stats surfaced in the console (rating, block/report rates, counts).
+    attributes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
     __table_args__ = (
         UniqueConstraint("name", "language", name="uq_templates_name_language"),
