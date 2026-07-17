@@ -13,6 +13,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Triggers } from "./pages/Triggers";
 import { Deliverability } from "./pages/Deliverability";
 import { Inbox } from "./pages/Inbox";
+import { LiveSimulation } from "./pages/LiveSimulation";
 import { Onboarding } from "./pages/Onboarding";
 import { Pipeline } from "./pages/Pipeline";
 import { Playground } from "./pages/Playground";
@@ -39,6 +40,7 @@ function Gate() {
             <Route path="onboarding" element={<Onboarding />} />
             <Route path="playground" element={<Playground />} />
             <Route path="telecaller" element={<Telecaller />} />
+            <Route path="live-simulation" element={<LiveSimulation />} />
             <Route path="contacts" element={<Contacts />} />
             <Route path="sequences" element={<Sequences />} />
             <Route path="broadcasts" element={<Broadcasts />} />

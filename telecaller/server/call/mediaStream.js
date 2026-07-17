@@ -33,6 +33,8 @@ import { extractName, guessGender, askedForName, identityDirective } from "../ag
 import { defaultLanguage, refineLanguage, languageInfo } from "../languages.js";
 import { FILLERS, FILLER_DELAYS, FILLER_PROBABILITY, classifyTurn, pickFiller, fillerEligible } from "./fillers.js";
 import { emitTranscript, emitStatus } from "./bus.js";
+import { fetchOpenSlots, bookSlot } from "../services/appointments.js";
+import { stripBookToken, parseBookToken, availabilityBlock, conflictNote } from "./booking.js";
 
 // Frame geometry: Twilio streams 20ms μ-law frames @ 8kHz = 160 samples/bytes.
 const FRAME_MS = 20;
@@ -113,6 +115,13 @@ export function handleMediaStream(ws, options = {}) {
   // When the call was placed by the WhatsApp agent, the bridge registry carries
   // its purpose + context — surfaced to the LLM so the agent knows why it called.
   let contextPrompt = "";
+  // Live appointment booking: open slots are fetched at call start (never
+  // blocking the greeting) and surfaced to the LLM via availabilityPrompt;
+  // a hidden [BOOK: …] token in a reply triggers a REAL booking against the
+  // WhatsApp agent's appointments API (services/appointments.js).
+  let availabilityPrompt = "";
+  let openSlots = [];
+  let callerPhone = "unknown"; // outbound: registry entry; inbound: TwiML <Parameter>
   const log = (...a) => console.log(`[call ${streamSid || "?"}]`, ...a);
 
   // ── VAD / capture state ──
@@ -295,7 +304,7 @@ export function handleMediaStream(ws, options = {}) {
 
     try {
       for await (const delta of generateReplyStream({
-        systemPrompt: agent.systemPrompt + contextPrompt + identityDirective(caller),
+        systemPrompt: agent.systemPrompt + contextPrompt + availabilityPrompt + identityDirective(caller),
         history,
         language,
         signal: ctrl.signal,
@@ -321,15 +330,18 @@ export function handleMediaStream(ws, options = {}) {
         }
         for (const seg of segments) {
           if (ctrl.signal.aborted) break;
-          await synthAndEnqueue(seg, ctrl.signal);
+          // Guard: the hidden [BOOK:] token (or a cut fragment) never reaches TTS.
+          const clean = stripBookToken(seg);
+          if (!clean.trim()) continue;
+          await synthAndEnqueue(clean, ctrl.signal);
           if (!spokeAny) {
             spokeAny = true;
             firstAudioMs = Date.now() - t0;
           }
         }
       }
-      if (!ctrl.signal.aborted && buffer.trim()) {
-        await synthAndEnqueue(buffer, ctrl.signal);
+      if (!ctrl.signal.aborted && stripBookToken(buffer).trim()) {
+        await synthAndEnqueue(stripBookToken(buffer), ctrl.signal);
       }
     } catch (err) {
       if (err.name !== "AbortError") {
@@ -342,12 +354,45 @@ export function handleMediaStream(ws, options = {}) {
     genDone = true;
     startPlayback();
 
-    const reply = full.trim();
+    // The [BOOK:] token stays out of history/transcript — only its effect lands.
+    const booking = parseBookToken(full);
+    const reply = stripBookToken(full).trim();
     if (reply) {
       history.push({ role: "model", text: reply });
       emitTranscript("agent", reply, streamSid);
       log(`reply "${reply}" | first audio in ${firstAudioMs || "-"}ms`);
     }
+    if (booking) await handleBooking(booking, ctrl.signal);
+  }
+
+  /**
+   * The LLM confirmed a slot (hidden [BOOK:] token). Book it for real.
+   * Success: the spoken reply already confirmed it — just log + drop the slot
+   * from the availability block. Conflict (someone booked it seconds ago):
+   * push a corrective SYSTEM NOTE and have her fix it out loud immediately.
+   */
+  async function handleBooking({ slot, name }, signal) {
+    const result = await bookSlot({
+      slot,
+      phone: callerPhone,
+      name: name || caller.name || undefined,
+    });
+    if (result.ok) {
+      openSlots = openSlots.filter((s) => s !== slot); // that slot is gone now
+      availabilityPrompt = availabilityBlock(openSlots);
+      log(`booked ${slot} for ${callerPhone}`);
+      emitStatus("booking", `Booked ${slot}`, streamSid);
+      return;
+    }
+    // 409 (or booking failure): the confirmation she just spoke is wrong.
+    openSlots = result.open?.length ? result.open : openSlots.filter((s) => s !== slot);
+    availabilityPrompt = availabilityBlock(openSlots);
+    log(`booking conflict on ${slot} — correcting out loud`);
+    emitStatus("booking", `Slot ${slot} taken — offering alternatives`, streamSid);
+    history.push({ role: "user", text: conflictNote(openSlots) });
+    // Skip the spoken correction only if the caller already barged in — their
+    // next turn will see the SYSTEM NOTE in history anyway.
+    if (!signal.aborted) await respond();
   }
 
   /** End-of-turn: transcribe -> stream reply. */
@@ -425,8 +470,18 @@ export function handleMediaStream(ws, options = {}) {
         streamSid = msg.start.streamSid;
         callSid = msg.start.callSid || null;
         void ensureFillerClips(); // warm the stall clips while we greet
+        // Live availability — fetched in parallel with the greeting so it never
+        // delays the first word; the prompt block appears once the fetch lands.
+        void fetchOpenSlots().then((slots) => {
+          openSlots = slots;
+          availabilityPrompt = availabilityBlock(openSlots);
+          if (slots.length) log(`availability: ${slots.length} open slots`);
+        });
         const entry = callSid ? options.lookup?.(callSid) : null;
         if (entry?.startLanguage) language = entry.startLanguage;
+        // Who to book for: outbound calls know the number from the registry;
+        // inbound calls get it via the TwiML <Parameter> (Twilio's "From").
+        callerPhone = entry?.phone || msg.start.customParameters?.callerPhone || "unknown";
         // If the WhatsApp bridge already knows who we're calling, start with
         // their name (and a gender guess) instead of asking on the phone.
         const knownName =

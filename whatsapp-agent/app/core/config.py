@@ -93,6 +93,11 @@ class Settings(BaseSettings):
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "llama-3.3-70b-versatile"
 
+    # Standalone two-phone demo (client phone + doctor phone). The shared key guards
+    # demo mutations and the telecaller's booking endpoint — no operator session there.
+    demo_api_key: str = "demo-key"
+    demo_client_phone: str = "+919999999999"
+
     # Scheduling
     google_calendar_credentials_json: str = ""
     calendly_api_token: str = ""

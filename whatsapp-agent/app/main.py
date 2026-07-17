@@ -8,8 +8,10 @@ from fastapi import Depends, FastAPI
 from app.api.deps import require_operator
 from app.api.routes import (
     analytics,
+    appointments,
     auth,
     automations,
+    demo,
     billing,
     broadcasts,
     buy_intent,
@@ -93,6 +95,14 @@ app.include_router(ws.router, prefix="/api")
 # MOCK-only simulation endpoints to drive live dashboard behaviors.
 if settings.bsp_provider == "mock":
     app.include_router(mock.router, prefix="/api", dependencies=[Depends(require_operator)])
+
+# Appointments + two-phone demo backend. Mixed auth (operator GET, X-Demo-Key
+# mutations, open reads), so these register WITHOUT the router-level session
+# dependency — and, like every router here, BEFORE the SPA catch-all below, so
+# /demo and /api/demo/* take precedence over it.
+app.include_router(appointments.router, prefix="/api")
+app.include_router(demo.router, prefix="/api")
+app.include_router(demo.page_router)
 
 
 @app.get("/healthz")

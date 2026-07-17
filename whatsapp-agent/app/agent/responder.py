@@ -168,7 +168,7 @@ class SalesResponder:
 
     async def __call__(self, query: str, chunks: list, org_id: str, *,
                        lead_state: str | None = None, is_existing: bool = False,
-                       history: list[dict] | None = None) -> str:
+                       history: list[dict] | None = None, extra_system: str = "") -> str:
         profile = (self._profiles() or {}).get(org_id, {})
         business = profile.get("name") or "our business"
         # An ongoing conversation (we have history) is never "first turn" — also treat a
@@ -181,6 +181,10 @@ class SalesResponder:
             context=_context(profile, chunks), opener=profile.get("opener") or "",
             is_first_turn=not ongoing,
         )
+        # Caller-supplied live instructions (e.g. the demo's open-slot list + booking
+        # token protocol) ride below the master prompt — never inside the KB context.
+        if extra_system:
+            system = f"{system}\n\n{extra_system}"
         return await self._client.complete(system=system, user=query, temperature=0.4,
                                            history=history)
 

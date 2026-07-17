@@ -456,13 +456,19 @@
   }
 
   /** POST; returns true on success. Failures surface in the banner instead of
-   *  being swallowed (a dead backend used to eat the message silently). */
+   *  being swallowed (a dead backend used to eat the message silently). A hard
+   *  timeout guarantees the caller is never left awaiting forever — the client
+   *  reply runs a synchronous LLM call server-side, so a slow/hung provider
+   *  would otherwise strand the input in its disabled state with no reply. */
   async function post(path, body) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
     try {
       const res = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Demo-Key": DEMO_KEY },
         body: body ? JSON.stringify(body) : "{}",
+        signal: ctrl.signal,
       });
       if (!res.ok) {
         setConn(res.status === 403
@@ -473,8 +479,12 @@
       setConn(null);
       return true;
     } catch (e) {
-      setConn("Can't reach the backend — your message was not sent. Is the server running on :8000?");
+      setConn(e.name === "AbortError"
+        ? "The server took too long to respond (over 30s). Your message may not have gone through — try again."
+        : "Can't reach the backend — your message was not sent. Is the server running on :8000?");
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -582,11 +592,27 @@
     if (!text) return;
     inputEl.value = "";
     inputEl.disabled = true;              // no double-send while the AI thinks
-    const ok = await post("/api/demo/message", { text, from });
-    inputEl.disabled = false;
-    if (!ok) inputEl.value = text;        // hand the text back — never lose it
-    inputEl.focus();
-    poll(); // show the echo immediately instead of waiting a tick
+
+    // Optimistic echo: paint the outgoing bubble NOW so a sent message always
+    // shows instantly, even while the server is still running the AI reply. The
+    // next poll reconciles it with the server's copy. Without this, the bubble
+    // only appeared after `await post()` returned — a slow reply looked frozen.
+    if (state) {
+      const key = from === "doctor" ? "doctor_thread" : "client_thread";
+      state[key] = (state[key] || []).concat(
+        { id: "optimistic-" + Date.now(), who: from, text, ts: Date.now() });
+      render();
+    }
+
+    let ok = false;
+    try {
+      ok = await post("/api/demo/message", { text, from });
+    } finally {
+      inputEl.disabled = false;           // always re-enable — never strand the input
+      if (!ok) inputEl.value = text;      // hand the text back — never lose it
+      inputEl.focus();
+      poll();                             // reconcile with the server's copy
+    }
   }
   $("clientSend").addEventListener("click", () => send("client", $("clientInput")));
   $("clientInput").addEventListener("keydown", (e) => { if (e.key === "Enter") send("client", $("clientInput")); });

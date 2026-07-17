@@ -12,6 +12,7 @@ const NAV = [
   { to: "/onboarding", label: "Onboarding" },
   { to: "/playground", label: "Playground" },
   { to: "/telecaller", label: "AI Telecaller" },
+  { to: "/live-simulation", label: "Live Simulation" },
   { to: "/triggers", label: "Triggers" },
   { to: "/protection", label: "Protection" },
   { to: "/sequences", label: "Sequences" },
