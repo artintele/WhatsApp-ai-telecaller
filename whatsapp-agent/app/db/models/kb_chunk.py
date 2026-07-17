@@ -14,6 +14,8 @@ Phase: 1.
 
 from __future__ import annotations
 
+import math
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -23,6 +25,17 @@ from app.db.base import Base, TimestampMixin, UUIDPKMixin
 
 # Must match PGVECTOR_DIM (text-embedding-3-large @ 1024 dims by default).
 EMBEDDING_DIM = 1024
+
+
+def fit_embedding(embedding: list[float], dim: int = EMBEDDING_DIM) -> list[float]:
+    """Truncate/pad to EMBEDDING_DIM and L2-normalize, so any embedder's output
+    (Gemini's is MRL-trained and larger; OpenAI's varies by model) fits the
+    fixed-width pgvector column and cosine distances stay meaningful. The ONE
+    place this happens — every writer into kb_chunk must route through it."""
+    v = list(embedding[:dim])
+    v += [0.0] * (dim - len(v))
+    norm = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / norm for x in v]
 
 
 class KBChunk(UUIDPKMixin, TimestampMixin, Base):

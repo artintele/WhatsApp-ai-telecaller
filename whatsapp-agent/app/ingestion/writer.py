@@ -83,16 +83,23 @@ class InMemoryKnowledgeWriter(_BaseWriter):
 
 
 class DbKnowledgeWriter(_BaseWriter):
-    """Inserts kb_chunk rows (org-scoped). Dedupe checks the content_hash in attributes."""
+    """Inserts kb_chunk rows (org-scoped). Dedupe checks the content_hash in attributes.
 
-    def __init__(self, embedder: Embedder, session: Any) -> None:
+    Self-contained like the other production stores (DbBusinessProfiles,
+    DbAutomationStore, ...): opens its own ``session_scope()`` per write rather
+    than taking an injected session, so a single long-lived instance (the
+    ingestion service is a process-wide singleton) is safe under uvicorn's
+    threadpool.
+    """
+
+    def __init__(self, embedder: Embedder) -> None:
         super().__init__(embedder)
-        self._session = session
 
     def _exists(self, org_id: str, digest: str) -> bool:
         from sqlalchemy import select
 
         from app.db.models.kb_chunk import KBChunk
+        from app.db.session import session_scope
 
         stmt = (
             select(KBChunk.id)
@@ -100,14 +107,18 @@ class DbKnowledgeWriter(_BaseWriter):
                    KBChunk.attributes["content_hash"].astext == digest)
             .limit(1)
         )
-        return self._session.execute(stmt).first() is not None
+        with session_scope() as s:
+            return s.execute(stmt).first() is not None
 
     def _persist(self, **kw: Any) -> None:
-        from app.db.models.kb_chunk import KBChunk
+        from app.db.models.kb_chunk import KBChunk, fit_embedding
+        from app.db.session import session_scope
 
-        self._session.add(KBChunk(
-            org_id=kw["org_id"], vertical=kw["vertical"], content=kw["content"],
-            embedding=kw["embedding"], title=kw["title"], source=kw["source"],
-            source_uri=kw["source_uri"], chunk_index=kw["chunk_index"],
-            language=kw["language"], attributes=kw["metadata"],
-        ))
+        with session_scope() as s:
+            s.add(KBChunk(
+                org_id=kw["org_id"], vertical=kw["vertical"], content=kw["content"],
+                embedding=fit_embedding(kw["embedding"]), title=kw["title"],
+                source=kw["source"], source_uri=kw["source_uri"],
+                chunk_index=kw["chunk_index"], language=kw["language"],
+                attributes=kw["metadata"],
+            ))

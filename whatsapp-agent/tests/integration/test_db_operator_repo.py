@@ -94,3 +94,40 @@ def test_profile_and_team_roundtrip(db):
                         name="IT Agent", password_hash="x"))
     assert DbTeamStore().get_by_username(f"it-{ORG}").name == "IT Agent"
     assert DbTeamStore().delete(m.id) is True
+
+
+def test_kb_ingest_writes_real_chunks_with_vertical(db):
+    """Regression: /onboarding/ingest/text used to 500 in production
+    (REPO_BACKEND=db) — get_ingestion_service() always built an
+    InMemoryKnowledgeWriter, which handed real KBChunk inserts a caller that
+    never set the NOT NULL `vertical` column. DbKnowledgeWriter must be the
+    one actually reached, and it must persist rows the pgvector search sees."""
+    import asyncio
+
+    from app.db.models.kb_chunk import fit_embedding
+    from app.ingestion.base import NormalizedDoc
+    from app.ingestion.writer import DbKnowledgeWriter
+    from app.rag.fetch import PgVectorKnowledgeStore
+
+    class _StubEmbedder:
+        # 1536 dims (larger than the 1024 column) reproduces the exact shape
+        # a real Gemini/OpenAI embedder returns — the writer must fit it down.
+        async def embed(self, texts):
+            return [[0.1] * 1536 for _ in texts]
+
+    writer = DbKnowledgeWriter(_StubEmbedder())
+    doc = NormalizedDoc(text="Dr. Varun Kumar J is a laparoscopic surgeon.",
+                        source="kb-test", source_uri=None, metadata={"kind": "text"})
+    result = asyncio.run(writer.write(org_id=ORG, doc=doc, vertical="general"))
+    assert result.written == 1 and result.skipped == 0
+
+    # re-ingesting the identical text dedupes instead of erroring
+    result2 = asyncio.run(writer.write(org_id=ORG, doc=doc, vertical="general"))
+    assert result2.written == 0 and result2.skipped == 1
+
+    # the row is actually retrievable through the real search path (query
+    # embeddings must be fit down to 1024 too, same as PgKnowledge.search does)
+    with db() as s:
+        hits = asyncio.run(PgVectorKnowledgeStore(s).search(
+            org_id=ORG, embedding=fit_embedding([0.1] * 1536), top_k=5, filters={}))
+    assert any("Varun" in h.content for h in hits)
