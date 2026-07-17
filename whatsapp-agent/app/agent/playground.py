@@ -41,13 +41,18 @@ class PlaygroundService:
         self._top_k = top_k
         self._responder = responder
 
-    async def chat(self, *, org_id: str, text: str,
-                   history: list[dict] | None = None) -> PlaygroundReply:
+    async def chat(self, *, org_id: str, text: str, history: list[dict] | None = None,
+                   extra_system: str = "") -> PlaygroundReply:
         fetched = await knowledge_fetch(text, org_id=org_id, embedder=self._embedder,
                                         store=self._store, top_k=self._top_k)
         chunks = fetched.chunks
         if self._responder is not None:
-            reply = await self._responder(text, chunks, org_id, history=history)
+            # extra_system rides only when set, so injected fakes with the plain
+            # (query, chunks, org_id, history) signature keep working.
+            kwargs: dict = {"history": history}
+            if extra_system:
+                kwargs["extra_system"] = extra_system
+            reply = await self._responder(text, chunks, org_id, **kwargs)
         else:
             reply = _grounded_from_chunks(text, chunks)
         # `sent=False` is the invariant: this path has no BSP and calls no gate.

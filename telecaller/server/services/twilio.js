@@ -62,6 +62,12 @@ export function buildStreamTwiml(req) {
   const wsUrl = `${base}/media`;
   const response = new twilio.twiml.VoiceResponse();
   const connect = response.connect();
-  connect.stream({ url: wsUrl });
+  const stream = connect.stream({ url: wsUrl });
+  // Ride the caller's number along as a custom parameter so the media stream
+  // knows who to book appointments for on INBOUND calls (outbound calls get it
+  // from the registry). Twilio posts "From" on the TwiML webhook and delivers
+  // this back in msg.start.customParameters.
+  const from = req?.body?.From || req?.query?.From;
+  if (from) stream.parameter({ name: "callerPhone", value: String(from) });
   return response.toString();
 }
