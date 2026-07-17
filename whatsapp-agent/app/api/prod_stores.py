@@ -8,7 +8,6 @@ routes already use, so nothing above this layer changes.
 
 from __future__ import annotations
 
-import math
 import uuid
 from collections.abc import MutableMapping
 from typing import Any
@@ -304,38 +303,34 @@ class PgKnowledge:
     """(add + search) knowledge store over kb_chunk / pgvector.
 
     The column is VECTOR(1024); Gemini embeddings arrive larger (MRL-trained,
-    so truncation is supported by design) — we truncate to 1024 dims and
-    L2-normalize on both write and query so cosine distances stay valid.
+    so truncation is supported by design) — ``fit_embedding`` truncates and
+    L2-normalizes on both write and query so cosine distances stay valid.
+    Kept in sync with ``DbKnowledgeWriter`` (the actual ingestion write path)
+    by sharing that one helper rather than duplicating the dimension logic.
     """
-
-    DIM = 1024
-
-    @classmethod
-    def _fit(cls, embedding: list[float]) -> list[float]:
-        v = list(embedding[: cls.DIM])
-        v += [0.0] * (cls.DIM - len(v))
-        norm = math.sqrt(sum(x * x for x in v)) or 1.0
-        return [x / norm for x in v]
 
     def add(self, *, org_id: str, content: str, embedding: list[float],
             title: str | None = None, source: str | None = None,
             source_uri: str | None = None, chunk_index: int | None = None,
-            language: str | None = None, metadata: dict | None = None) -> None:
-        from app.db.models.kb_chunk import KBChunk
+            language: str | None = None, metadata: dict | None = None,
+            vertical: str = "general") -> None:
+        from app.db.models.kb_chunk import KBChunk, fit_embedding
 
         with session_scope() as s:
-            s.add(KBChunk(org_id=org_id, content=content, embedding=self._fit(embedding),
+            s.add(KBChunk(org_id=org_id, vertical=vertical, content=content,
+                          embedding=fit_embedding(embedding),
                           title=title, source=source, source_uri=source_uri,
                           chunk_index=chunk_index, language=language,
                           attributes=metadata or {}))
 
     async def search(self, *, org_id: str, embedding: list[float], top_k: int,
                      filters: dict) -> list:
+        from app.db.models.kb_chunk import fit_embedding
         from app.rag.fetch import PgVectorKnowledgeStore
 
         with session_scope() as s:
             inner = PgVectorKnowledgeStore(s)
-            return await inner.search(org_id=org_id, embedding=self._fit(embedding),
+            return await inner.search(org_id=org_id, embedding=fit_embedding(embedding),
                                       top_k=top_k, filters=filters or {})
 
 

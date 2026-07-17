@@ -5,6 +5,8 @@ Phase: 4.
 
 from __future__ import annotations
 
+import hmac
+
 from fastapi import Depends, HTTPException, Request, status
 
 from app.api.mock_data import MockOperatorRepository
@@ -410,19 +412,28 @@ _ingestion_service = None
 
 
 def get_ingestion_service():
-    """MOCK ingestion service that writes into the SAME knowledge store the
+    """Ingestion service that writes into the SAME knowledge store the
     /knowledge/fetch endpoint reads — so ingested chunks are immediately retrievable.
-    Crawler uses a real httpx client (SSRF-guarded); PDF/image use MOCK readers."""
+    DB-backed (real kb_chunk rows, org-scoped, deduped) in production
+    (REPO_BACKEND=db); in-memory otherwise. Crawler uses a real httpx client
+    (SSRF-guarded); PDF/image use MOCK readers."""
     global _ingestion_service
     if _ingestion_service is None:
         from app.ingestion.service import IngestionService
         from app.ingestion.website import WebsiteCrawler
-        from app.ingestion.writer import InMemoryKnowledgeWriter
 
         s = get_settings()
         embedder, store = get_knowledge()
+        if s.repo_backend == "db":
+            from app.ingestion.writer import DbKnowledgeWriter
+
+            writer = DbKnowledgeWriter(embedder)
+        else:
+            from app.ingestion.writer import InMemoryKnowledgeWriter
+
+            writer = InMemoryKnowledgeWriter(embedder, store)
         _ingestion_service = IngestionService(
-            writer=InMemoryKnowledgeWriter(embedder, store),
+            writer=writer,
             crawler=WebsiteCrawler(),
             pdf_extractor=_build_pdf_extractor(s),
             image_reader=_build_image_reader(s),
@@ -564,6 +575,17 @@ def require_operator(
     return OperatorOut(
         username=payload["sub"], role=payload.get("role", "operator"), org_id=payload.get("org", "")
     )
+
+
+def require_demo_key(
+    request: Request, settings: Settings = Depends(get_settings)
+) -> None:
+    """Shared-secret guard for the demo/telecaller endpoints. These are called by the
+    standalone demo page and the voice telecaller service — neither holds an operator
+    session — so the caller must present X-Demo-Key matching DEMO_API_KEY instead."""
+    supplied = request.headers.get("X-Demo-Key") or ""
+    if not hmac.compare_digest(supplied, settings.demo_api_key):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid demo key")
 
 
 _buy_intent_evaluator = None
