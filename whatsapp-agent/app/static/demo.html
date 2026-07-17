@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Artintele Live Demo</title>
+<style>
+  /* ---------- backdrop ---------- */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+  body {
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: radial-gradient(1200px 600px at 50% -10%, #1d2a3a 0%, #0b141a 55%, #070d11 100%);
+    color: #e9edef;
+    -webkit-font-smoothing: antialiased;
+    padding: 26px 18px 56px;
+  }
+  .page-head { text-align: center; margin-bottom: 18px; }
+  .page-head h1 {
+    font-weight: 600;
+    font-size: 26px;
+    letter-spacing: 0.3px;
+  }
+  .page-head h1 .dot { color: #d4a017; }
+  .page-head p { color: #8696a0; font-size: 13px; margin-top: 4px; }
+
+  /* ---------- toolbar ---------- */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 auto 22px;
+    max-width: 860px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 9px 14px;
+    position: relative;
+  }
+  .tb-item { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: #aebac1; }
+  .tb-item b { color: #e9edef; font-weight: 600; }
+  #phoneDisplay {
+    cursor: pointer;
+    border-bottom: 1px dashed #667781;
+    padding-bottom: 1px;
+  }
+  #phoneDisplay:hover { color: #fff; border-bottom-color: #00a884; }
+  #phoneInput {
+    display: none;
+    background: #111b21;
+    border: 1px solid #00a884;
+    border-radius: 7px;
+    color: #e9edef;
+    font-size: 13px;
+    padding: 4px 8px;
+    width: 160px;
+    outline: none;
+  }
+  .pill {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 168, 132, 0.14);
+    color: #7fe3c3;
+    border-radius: 999px;
+    padding: 5px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill:hover { background: rgba(0, 168, 132, 0.24); }
+  .btn-flush {
+    border: 1px solid rgba(255, 141, 122, 0.35);
+    background: rgba(192, 57, 43, 0.15);
+    color: #ff8d7a;
+    border-radius: 999px;
+    padding: 5px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-flush:hover { background: rgba(192, 57, 43, 0.28); }
+
+  .conn-banner {
+    margin: 0 auto 14px;
+    max-width: 680px;
+    border: 1px solid rgba(255, 141, 122, 0.4);
+    background: rgba(192, 57, 43, 0.16);
+    color: #ff8d7a;
+    border-radius: 10px;
+    padding: 9px 14px;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  /* appointments panel */
+  #apptPanel {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 40;
+    width: 330px;
+    max-height: 380px;
+    overflow-y: auto;
+    background: #111b21;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    padding: 14px;
+    text-align: left;
+  }
+  #apptPanel.open { display: block; }
+  #apptPanel h3 {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #8696a0;
+    margin: 10px 0 6px;
+  }
+  #apptPanel h3:first-child { margin-top: 0; }
+  .appt-row {
+    font-size: 13px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .appt-row .slot { font-weight: 600; color: #e9edef; }
+  .appt-row .meta { font-size: 11.5px; color: #8696a0; text-align: right; }
+  .appt-row.booked { background: rgba(0, 168, 132, 0.1); }
+  .via-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-radius: 999px;
+    padding: 1px 7px;
+    margin-left: 5px;
+    background: rgba(0, 168, 132, 0.2);
+    color: #7fe3c3;
+  }
+  .empty-note { font-size: 12.5px; color: #667781; padding: 4px 2px; }
+
+  /* ---------- phones ---------- */
+  .stage {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+  .phone-col { text-align: center; }
+  .phone-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8696a0;
+    margin-bottom: 10px;
+  }
+  .phone {
+    width: 360px;
+    height: 640px;
+    background: #0d1418;
+    border-radius: 34px;
+    padding: 10px;
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.09),
+      0 30px 60px rgba(0, 0, 0, 0.55),
+      inset 0 0 4px rgba(255, 255, 255, 0.06);
+    position: relative;
+  }
+  .phone::before { /* speaker notch */
+    content: "";
+    position: absolute;
+    top: 15px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 84px;
+    height: 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    z-index: 5;
+  }
+  .screen {
+    height: 100%;
+    border-radius: 25px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: #ece5dd;
+  }
+
+  /* header */
+  .wa-head {
+    background: linear-gradient(180deg, #075e54, #128c7e);
+    color: #fff;
+    padding: 26px 13px 11px; /* extra top clears the notch */
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+  }
+  .wa-avatar {
+    width: 37px;
+    height: 37px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.25);
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 16px;
+    flex: none;
+  }
+  .wa-head-info { flex: 1; min-width: 0; line-height: 1.25; text-align: left; }
+  .wa-head-name {
+    font-weight: 600;
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wa-head-sub { font-size: 11.5px; opacity: 0.85; }
+  .wa-head-icons { font-size: 15px; opacity: 0.9; letter-spacing: 8px; flex: none; }
+
+  /* chat area — classic WhatsApp wallpaper feel */
+  .wa-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background-color: #ece5dd;
+    background-image:
+      radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px),
+      radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px);
+    background-size: 26px 26px;
+    background-position: 0 0, 13px 13px;
+    scrollbar-width: thin;
+  }
+  .msg {
+    max-width: 80%;
+    padding: 6px 8px 4px 9px;
+    border-radius: 8px;
+    font-size: 13.6px;
+    line-height: 1.38;
+    color: #111b21;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.13);
+    position: relative;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  .msg.in {
+    align-self: flex-start;
+    background: #ffffff;
+    border-top-left-radius: 2px;
+  }
+  .msg.in::before { /* bubble tail */
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -7px;
+    border: 7px solid transparent;
+    border-top-color: #ffffff;
+    border-right-color: #ffffff;
+    border-left-width: 0;
+  }
+  .msg.out {
+    align-self: flex-end;
+    background: #dcf8c6;
+    border-top-right-radius: 2px;
+  }
+  .msg.out::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: -7px;
+    border: 7px solid transparent;
+    border-top-color: #dcf8c6;
+    border-left-color: #dcf8c6;
+    border-right-width: 0;
+  }
+  .msg .meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    float: right;
+    margin: 6px 0 0 8px;
+    font-size: 10.5px;
+    color: rgba(17, 27, 33, 0.45);
+    position: relative;
+    top: 3px;
+  }
+  .msg .ticks { color: #4fc3f7; font-size: 12px; letter-spacing: -3px; }
+  .day-chip {
+    align-self: center;
+    background: rgba(225, 245, 254, 0.92);
+    color: #54656f;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 4px 10px;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
+    margin-bottom: 2px;
+  }
+
+  /* input bar */
+  .wa-input {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 8px;
+    background: #f0f0f0;
+  }
+  .wa-input input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    border-radius: 20px;
+    background: #ffffff;
+    color: #111b21;
+    font-family: inherit;
+    font-size: 13.5px;
+    padding: 10px 14px;
+    outline: none;
+    box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
+  }
+  .wa-input input::placeholder { color: #8696a0; }
+  .wa-input button {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border: none;
+    border-radius: 50%;
+    background: #128c7e;
+    color: #fff;
+    font-size: 16px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background 0.15s;
+  }
+  .wa-input button:hover { background: #075e54; }
+
+  @media (max-width: 900px) {
+    .stage { flex-direction: column; align-items: center; gap: 30px; }
+    .phone { width: min(360px, 92vw); }
+  }
+</style>
+</head>
+<body>
+  <header class="page-head">
+    <h1>Artintele Live Demo<span class="dot">.</span></h1>
+    <p>Left: what the patient sees on WhatsApp &middot; Right: what the doctor sees</p>
+  </header>
+
+  <div class="toolbar">
+    <span class="tb-item">
+      Client phone:
+      <b id="phoneDisplay" title="Click to edit">—</b>
+      <input id="phoneInput" type="text" spellcheck="false" />
+    </span>
+    <button class="pill" id="apptPill">Appointments 0/0</button>
+    <button class="btn-flush" id="flushBtn">Flush demo</button>
+    <div id="apptPanel"></div>
+  </div>
+
+  <!-- Connection state. A silently-swallowed fetch used to make a typed message
+       vanish with no explanation when the backend was down; now it says so. -->
+  <div class="conn-banner" id="connBanner" hidden></div>
+
+  <div class="stage">
+    <div class="phone-col">
+      <div class="phone-label">Client&rsquo;s phone</div>
+      <div class="phone">
+        <div class="screen">
+          <div class="wa-head">
+            <div class="wa-avatar" id="clientAvatar">?</div>
+            <div class="wa-head-info">
+              <div class="wa-head-name" id="clientName">Loading&hellip;</div>
+              <div class="wa-head-sub" id="clientSub">online</div>
+            </div>
+            <div class="wa-head-icons">&#9742;&ensp;&#8942;</div>
+          </div>
+          <div class="wa-body" id="clientBody"></div>
+          <div class="wa-input">
+            <input id="clientInput" type="text" placeholder="Type a message" autocomplete="off" />
+            <button id="clientSend" title="Send">&#10148;</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="phone-col">
+      <div class="phone-label">Doctor&rsquo;s phone</div>
+      <div class="phone">
+        <div class="screen">
+          <div class="wa-head">
+            <div class="wa-avatar" id="doctorAvatar">?</div>
+            <div class="wa-head-info">
+              <div class="wa-head-name" id="doctorName">Loading&hellip;</div>
+              <div class="wa-head-sub">online</div>
+            </div>
+            <div class="wa-head-icons">&#9742;&ensp;&#8942;</div>
+          </div>
+          <div class="wa-body" id="doctorBody"></div>
+          <div class="wa-input">
+            <input id="doctorInput" type="text" placeholder="Type a message" autocomplete="off" />
+            <button id="doctorSend" title="Send">&#10148;</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+  const DEMO_KEY = "demo-key";
+  const POLL_MS = 1500;
+  const $ = (id) => document.getElementById(id);
+
+  let state = null;
+  // Per-thread signature so we only touch the DOM when a thread actually changed.
+  const sigs = { client: "", doctor: "" };
+
+  /* ---------- helpers ---------- */
+  const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function fmtTime(ts) {
+    if (ts == null) return "";
+    let d;
+    if (typeof ts === "number") d = new Date(ts < 1e12 ? ts * 1000 : ts); // sec or ms epoch
+    else d = new Date(ts);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function setConn(msg) {
+    const el = $("connBanner");
+    if (!msg) { el.hidden = true; return; }
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  /** POST; returns true on success. Failures surface in the banner instead of
+   *  being swallowed (a dead backend used to eat the message silently). */
+  async function post(path, body) {
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Demo-Key": DEMO_KEY },
+        body: body ? JSON.stringify(body) : "{}",
+      });
+      if (!res.ok) {
+        setConn(res.status === 403
+          ? "Rejected by the server (invalid demo key)."
+          : `Server error (HTTP ${res.status}). Your message was not sent.`);
+        return false;
+      }
+      setConn(null);
+      return true;
+    } catch (e) {
+      setConn("Can't reach the backend — your message was not sent. Is the server running on :8000?");
+      return false;
+    }
+  }
+
+  /* ---------- rendering ---------- */
+  function renderThread(bodyEl, msgs, outgoingWho) {
+    // Keep the scroll pinned to the bottom when the viewer is already near it.
+    const nearBottom = bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 90;
+    let html = '<div class="day-chip">Today</div>';
+    for (const m of msgs) {
+      const out = m.who === outgoingWho;
+      const ticks = out ? '<span class="ticks">&#10003;&#10003;</span>' : "";
+      html +=
+        '<div class="msg ' + (out ? "out" : "in") + '">' +
+        esc(m.text) +
+        '<span class="meta">' + esc(fmtTime(m.ts)) + ticks + "</span>" +
+        "</div>";
+    }
+    bodyEl.innerHTML = html;
+    if (nearBottom) bodyEl.scrollTop = bodyEl.scrollHeight;
+  }
+
+  function renderAppointments() {
+    const appts = (state && state.appointments) || {};
+    const open = appts.open || [];
+    const booked = appts.booked || [];
+    $("apptPill").textContent = "Appointments " + booked.length + "/" + open.length;
+
+    let html = "<h3>Open slots (" + open.length + ")</h3>";
+    html += open.length
+      ? open.map((s) => '<div class="appt-row"><span class="slot">' + esc(typeof s === "string" ? s : s.slot || JSON.stringify(s)) + "</span></div>").join("")
+      : '<div class="empty-note">No open slots.</div>';
+    html += "<h3>Booked (" + booked.length + ")</h3>";
+    html += booked.length
+      ? booked
+          .map(
+            (b) =>
+              '<div class="appt-row booked"><span class="slot">' + esc(b.slot) + "</span>" +
+              '<span class="meta">' + esc(b.name || "") + (b.name ? " · " : "") + esc(b.phone || "") +
+              '<span class="via-tag">' + esc(b.via || "chat") + "</span></span></div>"
+          )
+          .join("")
+      : '<div class="empty-note">Nothing booked yet.</div>';
+    $("apptPanel").innerHTML = html;
+  }
+
+  function render() {
+    if (!state) return;
+
+    // Headers follow business_name live (renaming in AI Config shows up next poll).
+    const name = state.business_name || "Business";
+    $("clientName").textContent = name;
+    $("clientAvatar").textContent = (name[0] || "?").toUpperCase();
+    const docLabel = name + " — Front Desk";
+    $("doctorName").textContent = docLabel;
+    $("doctorAvatar").textContent = (name[0] || "?").toUpperCase();
+
+    // Client phone in the toolbar (skip while the operator is editing it).
+    if ($("phoneInput").style.display !== "inline-block") {
+      $("phoneDisplay").textContent = state.client_phone || "—";
+    }
+
+    // Escalation state: an angry client is handed to a human — show it live.
+    const sub = document.getElementById("clientSub");
+    if (sub) {
+      sub.textContent = state.handover ? "front desk — human agent" : "online";
+      sub.style.color = state.handover ? "#ffd58a" : "";
+    }
+
+    // Threads — client's phone: client=outgoing; doctor's phone: doctor=outgoing.
+    const cs = JSON.stringify(state.client_thread || []);
+    if (cs !== sigs.client) {
+      sigs.client = cs;
+      renderThread($("clientBody"), state.client_thread || [], "client");
+    }
+    const ds = JSON.stringify(state.doctor_thread || []);
+    if (ds !== sigs.doctor) {
+      sigs.doctor = ds;
+      renderThread($("doctorBody"), state.doctor_thread || [], "doctor");
+    }
+
+    renderAppointments();
+  }
+
+  /* ---------- polling ---------- */
+  async function poll() {
+    try {
+      const res = await fetch("/api/demo/state");
+      if (res.ok) {
+        state = await res.json();
+        render();
+        setConn(null);
+      } else {
+        setConn(`Server error (HTTP ${res.status}) — the demo is not live.`);
+      }
+    } catch (e) {
+      setConn("Backend offline — start the server on :8000, then this clears itself.");
+    }
+  }
+  setInterval(poll, POLL_MS);
+  poll();
+
+  /* ---------- sending ---------- */
+  async function send(from, inputEl) {
+    const text = inputEl.value.trim();
+    if (!text) return;
+    inputEl.value = "";
+    inputEl.disabled = true;              // no double-send while the AI thinks
+    const ok = await post("/api/demo/message", { text, from });
+    inputEl.disabled = false;
+    if (!ok) inputEl.value = text;        // hand the text back — never lose it
+    inputEl.focus();
+    poll(); // show the echo immediately instead of waiting a tick
+  }
+  $("clientSend").addEventListener("click", () => send("client", $("clientInput")));
+  $("clientInput").addEventListener("keydown", (e) => { if (e.key === "Enter") send("client", $("clientInput")); });
+  $("doctorSend").addEventListener("click", () => send("doctor", $("doctorInput")));
+  $("doctorInput").addEventListener("keydown", (e) => { if (e.key === "Enter") send("doctor", $("doctorInput")); });
+
+  /* ---------- toolbar: inline phone edit ---------- */
+  const phoneDisplay = $("phoneDisplay");
+  const phoneInput = $("phoneInput");
+  phoneDisplay.addEventListener("click", () => {
+    phoneInput.value = (state && state.client_phone) || "";
+    phoneDisplay.style.display = "none";
+    phoneInput.style.display = "inline-block";
+    phoneInput.focus();
+    phoneInput.select();
+  });
+  async function commitPhone() {
+    const v = phoneInput.value.trim();
+    phoneInput.style.display = "none";
+    phoneDisplay.style.display = "inline";
+    if (v && (!state || v !== state.client_phone)) {
+      phoneDisplay.textContent = v; // optimistic
+      await post("/api/demo/config", { client_phone: v });
+      poll();
+    }
+  }
+  phoneInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commitPhone();
+    if (e.key === "Escape") { phoneInput.value = ""; commitPhone(); }
+  });
+  phoneInput.addEventListener("blur", commitPhone);
+
+  /* ---------- toolbar: appointments panel ---------- */
+  $("apptPill").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("apptPanel").classList.toggle("open");
+  });
+  document.addEventListener("click", (e) => {
+    if (!$("apptPanel").contains(e.target) && e.target !== $("apptPill")) {
+      $("apptPanel").classList.remove("open");
+    }
+  });
+
+  /* ---------- toolbar: flush ---------- */
+  $("flushBtn").addEventListener("click", async () => {
+    sigs.client = sigs.doctor = "";
+    await post("/api/demo/flush");
+    poll();
+  });
+})();
+</script>
+</body>
+</html>
