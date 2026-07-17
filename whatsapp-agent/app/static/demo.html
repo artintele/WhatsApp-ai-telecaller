@@ -632,9 +632,20 @@
 
   /* ---------- toolbar: flush ---------- */
   $("flushBtn").addEventListener("click", async () => {
+    const btn = $("flushBtn");
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Flushing…";
     sigs.client = sigs.doctor = "";
-    await post("/api/demo/flush");
-    poll();
+    const ok = await post("/api/demo/flush");
+    await poll();
+    // Visible confirmation either way — a silent click used to look identical
+    // to a broken one when the request failed (post() only showed a banner).
+    btn.textContent = ok ? "Flushed ✓" : "Flush failed";
+    setTimeout(() => {
+      btn.textContent = original;
+      btn.disabled = false;
+    }, 1200);
   });
 })();
 </script>
