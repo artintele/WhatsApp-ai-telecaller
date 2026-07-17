@@ -28,7 +28,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           # GHCR requires a lowercase path; metadata-action lowercases the image name.
           images: ghcr.io/${{ github.repository_owner }}/whatsapp-ai-telecaller
