@@ -34,9 +34,11 @@ class ContactSummary(BaseModel):
     id: str
     contact_label: str
     vertical: str | None = None
+    category: str | None = None
     consent: ConsentStatus
     last_emotion: str | None = None
     last_intent: str | None = None
+    tags: list[str] = []
 
 
 class ConsentEventOut(BaseModel):
@@ -47,7 +49,19 @@ class ConsentEventOut(BaseModel):
 
 class ContactDetail(ContactSummary):
     consent_events: list[ConsentEventOut] = []
-    tags: list[str] = []
+
+
+class UpdateContactRequest(BaseModel):
+    """Operator edits to a contact's audience grouping (category + tags)."""
+    category: str | None = None
+    tags: list[str] | None = None
+
+
+class AudienceCategoryOut(BaseModel):
+    key: str
+    label: str
+    description: str
+    count: int = 0
 
 
 class MessageOut(BaseModel):
@@ -141,6 +155,8 @@ class SequenceOut(BaseModel):
     key: str
     name: str
     vertical: str | None = None
+    category: str | None = None
+    description: str | None = None
     is_active: bool
     steps_count: int
     enrollments: EnrollmentCounts
@@ -150,7 +166,10 @@ class StepOut(BaseModel):
     index: int
     offset_hours: float
     has_text: bool
+    text: str | None = None
     template_name: str | None = None
+    template_language: str | None = None
+    anchor: str | None = None
 
 
 class SequenceDetail(SequenceOut):
@@ -161,11 +180,19 @@ class EnrollmentOut(BaseModel):
     id: str
     sequence_id: str
     contact_id: str
+    contact_label: str | None = None
     state: str
     current_step: int
     next_run_at: datetime | None = None
     enrolled_at: datetime | None = None
     completed_at: datetime | None = None
+
+
+class EnrollCategoryResult(BaseModel):
+    sequence_id: str
+    category: str
+    enrolled: int
+    skipped: int = 0
 
 
 class BroadcastRates(BaseModel):
@@ -175,17 +202,29 @@ class BroadcastRates(BaseModel):
     conversion: float = 0.0
 
 
+class BroadcastMedia(BaseModel):
+    """A poster/image, a PDF/document, a video, or a link attached to a campaign."""
+    type: str = "none"  # 'none' | 'image' | 'document' | 'video' | 'link'
+    url: str | None = None
+    filename: str | None = None
+    caption: str | None = None
+    link_url: str | None = None
+
+
 class BroadcastOut(BaseModel):
     id: str
     name: str
     vertical: str | None = None
+    category: str | None = None
     status: str
     send_rate_per_minute: int | None = None
     total_recipients: int = 0
     sent: int = 0
     delivered: int = 0
+    read: int = 0
     failed: int = 0
     rates: BroadcastRates
+    media: BroadcastMedia = BroadcastMedia()
     scheduled_at: datetime | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
@@ -212,6 +251,11 @@ class TemplateDetail(TemplateOut):
 class BroadcastDetail(BroadcastOut):
     template_id: str | None = None
     per_template: list[TemplateOut] = []
+    blocked: int = 0
+    reported: int = 0
+    converted: int = 0
+    audience_label: str | None = None
+    segment: dict = {}
 
 
 class WarmupState(BaseModel):
@@ -290,15 +334,22 @@ class AnalyticsOverview(BaseModel):
 
 
 class StepInput(BaseModel):
+    # Negative offsets are allowed for appointment-anchored reminders (T-24h = -24).
     offset_hours: float = 24.0
     text: str | None = None
     template_name: str | None = None
+    template_language: str | None = None
+    # "appointment" counts the offset back from the enrollment's anchor_at.
+    anchor: str | None = None
 
 
 class CreateSequenceRequest(BaseModel):
-    key: str
+    # key is optional — auto-generated from name when omitted.
+    key: str | None = None
     name: str
     vertical: str | None = None
+    category: str | None = None
+    description: str | None = None
     steps: list[StepInput] = []
 
 
@@ -306,8 +357,12 @@ class CreateBroadcastRequest(BaseModel):
     name: str
     vertical: str | None = None
     template_id: str
+    # Audience: a category shortcut (preferred) or a raw segment filter.
+    category: str | None = None
     segment: dict = {}
+    media: BroadcastMedia | None = None
     send_rate_per_minute: int | None = None
+    scheduled_at: datetime | None = None
 
 
 class CreateTemplateRequest(BaseModel):
@@ -446,3 +501,144 @@ class KnowledgeFetchResponse(BaseModel):
     query: str
     org_id: str
     chunks: list[ChunkOut]
+
+
+# --- playbooks: event-anchored, multi-party follow-ups ----------------------
+
+
+class StepMedia(BaseModel):
+    """Content attached to a follow-up step (a reel, brochure, image, or link)."""
+    type: str = "link"  # 'reel' | 'brochure' | 'image' | 'video' | 'link'
+    title: str | None = None
+    url: str | None = None
+    caption: str | None = None
+    content_id: str | None = None  # provenance: the content-library asset it came from
+
+
+class PlaybookStep(BaseModel):
+    offset_hours: float = 0.0
+    anchor: bool = False  # count offset_hours back from the event's anchor (e.g. appt time)
+    text: str | None = None
+    template_name: str | None = None
+    template_language: str | None = None
+    media: StepMedia | None = None
+
+
+class PlaybookTrack(BaseModel):
+    role: str
+    steps: list[PlaybookStep] = []
+
+
+class PlaybookOut(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    trigger_event: str
+    is_active: bool = True
+    roles: list[str] = []
+    steps_count: int = 0
+    runs_count: int = 0
+
+
+class PlaybookDetail(PlaybookOut):
+    tracks: list[PlaybookTrack] = []
+
+
+class CreatePlaybookRequest(BaseModel):
+    name: str
+    description: str | None = None
+    trigger_event: str
+    tracks: list[PlaybookTrack] = []
+
+
+class DraftPlaybookRequest(BaseModel):
+    brief: str
+    event: str | None = None
+
+
+class PlaybookDraftOut(BaseModel):
+    name: str
+    description: str | None = None
+    trigger_event: str
+    tracks: list[PlaybookTrack] = []
+
+
+class TimelineItem(BaseModel):
+    role: str
+    party_label: str | None = None
+    wa_id: str | None = None
+    step_index: int
+    offset_hours: float = 0.0
+    anchored: bool = False
+    send_at: datetime | None = None
+    channel: str = "whatsapp"
+    template_name: str | None = None
+    template_language: str | None = None
+    text: str | None = None
+    media: StepMedia | None = None
+    state: str = "pending"  # pending | sent | deferred | suppressed | failed
+    sent_at: datetime | None = None
+
+
+class PlaybookRunOut(BaseModel):
+    id: str
+    playbook_id: str
+    trigger_event: str
+    status: str = "active"
+    anchor_at: datetime | None = None
+    created_at: datetime | None = None
+    parties: dict = {}
+    timeline: list[TimelineItem] = []
+
+
+class PartyInput(BaseModel):
+    role: str
+    label: str | None = None
+    wa_id: str
+    contact_id: str | None = None
+
+
+class SimulatePlaybookRequest(BaseModel):
+    anchor_at: datetime | None = None
+    parties: list[PartyInput] = []
+
+
+class PlaybookVocab(BaseModel):
+    events: list[dict] = []
+    roles: list[dict] = []
+
+
+# --- content library: reusable follow-up media ------------------------------
+
+
+class ContentAssetOut(BaseModel):
+    id: str
+    kind: str  # 'reel' | 'brochure' | 'image' | 'video' | 'link'
+    title: str
+    url: str
+    thumbnail_url: str | None = None
+    caption: str | None = None
+    source: str = "manual"
+    external_id: str | None = None
+    tags: list[str] = []
+
+
+class CreateContentRequest(BaseModel):
+    kind: str = "link"
+    title: str
+    url: str
+    thumbnail_url: str | None = None
+    caption: str | None = None
+    tags: list[str] = []
+
+
+class ImportInstagramRequest(BaseModel):
+    handle: str | None = None
+    limit: int = 12
+
+
+class ImportContentResult(BaseModel):
+    source: str
+    imported: int
+    skipped: int = 0
+    provider: str = "mock"

@@ -15,6 +15,7 @@ const WHEN_LABELS: Record<string, string> = {
   sequence_ended: "A follow-up sequence finishes",
   call_completed: "A voice call is completed",
   voice_intent: "A voice call signals an intent",
+  whatsapp_intent: "A WhatsApp message signals an intent",
 };
 const THEN_LABELS: Record<string, string> = {
   start_sequence: "Start a follow-up sequence",

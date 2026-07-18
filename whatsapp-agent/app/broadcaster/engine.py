@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from app.antiban.gate import Disposition, OutboundRequest, send_outbound
-from app.services.consent import is_contactable
+from app.services.audience import resolve_audience
 from app.utils.time_windows import utcnow
 
 RUNNING, PAUSED, COMPLETED = "running", "paused", "completed"
@@ -29,21 +29,15 @@ RUNNING, PAUSED, COMPLETED = "running", "paused", "completed"
 
 
 def segment_audience(
-    contacts: list[Any], *, vertical: str | None = None, attributes: dict | None = None
+    contacts: list[Any], *, category: str | None = None,
+    vertical: str | None = None, attributes: dict | None = None
 ) -> list[Any]:
-    """Opted-in, not-unsubscribed contacts matching the segment (scrubs opt-outs/DND)."""
-    out = []
-    for contact in contacts:
-        if not is_contactable(contact):  # excludes opt-out + DND (which set unsubscribed)
-            continue
-        if vertical and getattr(contact, "vertical", None) != vertical:
-            continue
-        if attributes:
-            cattrs = getattr(contact, "attributes", None) or {}
-            if not all(cattrs.get(k) == v for k, v in attributes.items()):
-                continue
-        out.append(contact)
-    return out
+    """Opted-in, not-unsubscribed contacts matching the segment (scrubs opt-outs/DND).
+
+    Thin wrapper over the shared ``resolve_audience`` primitive so broadcasts and
+    sequences segment identically; ``category`` targets a patient-lifecycle group.
+    """
+    return resolve_audience(contacts, category=category, vertical=vertical, attributes=attributes)
 
 
 # --- analytics --------------------------------------------------------------

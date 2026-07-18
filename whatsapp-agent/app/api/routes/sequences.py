@@ -8,7 +8,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import get_repo, require_admin, require_operator
-from app.api.schemas import CreateSequenceRequest, EnrollmentOut, OperatorOut, SequenceDetail, SequenceOut
+from app.api.schemas import (
+    CreateSequenceRequest,
+    EnrollCategoryResult,
+    EnrollmentOut,
+    OperatorOut,
+    SequenceDetail,
+    SequenceOut,
+)
+from app.services.audience import is_valid_category
 
 router = APIRouter(tags=["sequences"])
 
@@ -37,6 +45,18 @@ def get_sequence(seq_id: str, repo=Depends(get_repo),
 def list_enrollments(seq_id: str, state: str | None = None, repo=Depends(get_repo),
                      operator: OperatorOut = Depends(require_operator)):
     return repo.list_enrollments(seq_id, org_id=operator.org_id, state=state)
+
+
+@router.post("/sequences/{seq_id}/enroll-category", response_model=EnrollCategoryResult)
+def enroll_category(seq_id: str, category: str, repo=Depends(get_repo),
+                    operator: OperatorOut = Depends(require_admin)):
+    """Enroll every contactable contact in a category into this sequence."""
+    if not is_valid_category(category):
+        raise HTTPException(status_code=422, detail=f"unknown category: {category}")
+    data = repo.enroll_category(operator.org_id, seq_id, category)
+    if data is None:
+        raise HTTPException(status_code=404, detail="sequence not found")
+    return data
 
 
 @router.post("/enrollments/{enrollment_id}/stop", response_model=EnrollmentOut)

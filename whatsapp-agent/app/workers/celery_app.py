@@ -35,16 +35,22 @@ def make_celery(settings: Any | None = None) -> Any:
                 "task": "quality.poll",
                 "schedule": float(settings.quality_poll_interval_seconds),
             },
+            **({"dispatch-sends": {
+                "task": "sends.dispatch",
+                "schedule": float(settings.send_poll_interval_seconds),
+            }} if settings.send_scheduler == "celery" else {}),
         },
     )
 
     from app.workers.tasks import (
         register_quality_poller,
         register_reminder_task,
+        register_send_dispatcher,
         register_sequence_step_task,
     )
 
     register_reminder_task(app)
     register_quality_poller(app)
     register_sequence_step_task(app)
+    register_send_dispatcher(app)
     return app

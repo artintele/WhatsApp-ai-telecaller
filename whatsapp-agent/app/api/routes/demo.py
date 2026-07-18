@@ -88,7 +88,8 @@ def _same_phone(a: str | None, b: str | None) -> bool:
 
 # --- booking fan-out (shared with /api/appointments/book) ---------------------
 
-def notify_booking(org_id: str, *, slot: str, phone: str, name: str | None, via: str) -> None:
+def notify_booking(org_id: str, *, slot: str, phone: str, name: str | None, via: str,
+                   doctor: dict | None = None) -> None:
     """Mirror a successful booking into the demo threads: the demo client phone gets
     a confirmation, the doctor phone gets a notification. A booking from any OTHER
     phone (e.g. a voice caller who isn't the demo client) only notifies the doctor,
@@ -105,6 +106,33 @@ def notify_booking(org_id: str, *, slot: str, phone: str, name: str | None, via:
     _append(_doctor_thread, "system",
             f"New appointment via {via}: {slot} — {who} ({phone}).")
     _enroll_confirm_sequence(org_id, phone=phone, name=name, slot=slot)
+    _run_appointment_playbook(org_id, phone=phone, name=name, slot=slot, doctor=doctor)
+
+
+def _slot_to_iso(slot: str) -> str | None:
+    """Parse a 'YYYY-MM-DD HH:MM' slot into an ISO timestamp for playbook anchoring."""
+    try:
+        return datetime.strptime(slot, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def _run_appointment_playbook(org_id: str, *, phone: str, name: str | None, slot: str,
+                              doctor: dict | None) -> None:
+    """Fire the 'appointment_booked' playbook: coordinated follow-ups for the patient
+    AND the assigned doctor, anchored to the appointment time. Best-effort — a failure
+    here (no playbook authored, no doctor set) must never fail the booking."""
+    try:
+        s = get_settings()
+        doctor = doctor or {"name": s.demo_doctor_name, "phone": s.demo_doctor_phone}
+        parties = [{"role": "patient", "label": name or phone, "wa_id": phone}]
+        if doctor.get("phone"):
+            parties.append({"role": "doctor", "label": doctor.get("name") or "Doctor",
+                            "wa_id": doctor["phone"]})
+        get_repo().run_playbook(org_id, trigger_event="appointment_booked",
+                                parties=parties, anchor_at=_slot_to_iso(slot))
+    except Exception:
+        pass
 
 
 def _enroll_confirm_sequence(org_id: str, *, phone: str, name: str | None, slot: str) -> None:

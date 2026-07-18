@@ -115,6 +115,22 @@ class BSP(abc.ABC):
         the gate enforces that). Default raises; concrete providers override."""
         raise NotImplementedError(f"{self.provider_name} does not implement send_location")
 
+    async def send_media(
+        self,
+        *,
+        to: str,
+        media_type: str,
+        link: str,
+        caption: str | None = None,
+        filename: str | None = None,
+    ) -> SendResult:
+        """Send a media message by hosted URL: ``media_type`` is one of
+        'image' | 'document' | 'video' | 'audio' (posters -> image, PDFs ->
+        document). ``filename`` names a document; ``caption`` is shown with
+        image/video/document. Only valid inside the 24h window — the gate
+        enforces that. Default raises; concrete providers override."""
+        raise NotImplementedError(f"{self.provider_name} does not implement send_media")
+
     async def aclose(self) -> None:
         """Release transport resources (HTTP client, etc.). Default no-op."""
         return None
