@@ -8,6 +8,7 @@ import { AIConfig } from "./pages/AIConfig";
 import { Broadcasts } from "./pages/Broadcasts";
 import { BuyIntent } from "./pages/BuyIntent";
 import { Contacts } from "./pages/Contacts";
+import { Content } from "./pages/Content";
 import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
 import { Triggers } from "./pages/Triggers";
@@ -16,6 +17,7 @@ import { Inbox } from "./pages/Inbox";
 import { LiveSimulation } from "./pages/LiveSimulation";
 import { Onboarding } from "./pages/Onboarding";
 import { Pipeline } from "./pages/Pipeline";
+import { Playbooks } from "./pages/Playbooks";
 import { Playground } from "./pages/Playground";
 import { Protection } from "./pages/Protection";
 import { Sequences } from "./pages/Sequences";
@@ -43,6 +45,8 @@ function Gate() {
             <Route path="live-simulation" element={<LiveSimulation />} />
             <Route path="contacts" element={<Contacts />} />
             <Route path="sequences" element={<Sequences />} />
+            <Route path="playbooks" element={<Playbooks />} />
+            <Route path="content" element={<Content />} />
             <Route path="broadcasts" element={<Broadcasts />} />
             <Route path="templates" element={<Templates />} />
             <Route path="deliverability" element={<Deliverability />} />

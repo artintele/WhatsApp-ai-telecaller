@@ -131,10 +131,10 @@ def test_migration_0013_chains_from_head():
 
 def test_new_lead_dispatches_trigger_enrolling_contact():
     c = _client()
-    # Demo automation: new_lead -> start_sequence(incomplete_form_nudge). Creating a
+    # Demo automation: new_lead -> start_sequence(new_enquiry_nurture). Creating a
     # lead should enrol its contact, growing the sequence's active enrollment count.
-    seq = next(s for s in c.get("/api/sequences").json() if s["key"] == "incomplete_form_nudge")
+    seq = next(s for s in c.get("/api/sequences").json() if s["key"] == "new_enquiry_nurture")
     before = seq["enrollments"]["active"]
     c.post("/api/leads", json={"name": "Trigger Test", "phone": "919800000123"})
-    seq2 = next(s for s in c.get("/api/sequences").json() if s["key"] == "incomplete_form_nudge")
+    seq2 = next(s for s in c.get("/api/sequences").json() if s["key"] == "new_enquiry_nurture")
     assert seq2["enrollments"]["active"] == before + 1

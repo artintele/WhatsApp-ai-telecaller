@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     meta_graph_version: str = "v20.0"
     # Which Meta page belongs to which tenant: "pageid:org,pageid2:org2".
     meta_page_org_map: str = ""
+    # Instagram content import (Graph API Business Discovery). Empty => MOCK reels.
+    instagram_handle: str = ""
+    instagram_access_token: str = ""
+    instagram_ig_user_id: str = ""
 
     # Tenant fallback when a contact/page isn't mapped to a specific org.
     default_org_id: str = "org-demo"
@@ -97,6 +101,9 @@ class Settings(BaseSettings):
     # demo mutations and the telecaller's booking endpoint — no operator session there.
     demo_api_key: str = "demo-key"
     demo_client_phone: str = "+919999999999"
+    # Doctor WhatsApp for the two-phone demo / default appointment-playbook doctor party.
+    demo_doctor_phone: str = "+919888888888"
+    demo_doctor_name: str = "Dr. On-Call"
 
     # Scheduling
     google_calendar_credentials_json: str = ""
@@ -117,6 +124,13 @@ class Settings(BaseSettings):
     quality_poll_interval_seconds: int = 300
     warmup_day1_cap: int = 50
     frequency_cap_per_contact_per_day: int = 1
+
+    # Scheduled-send driver for follow-ups (sequences/playbooks) + scheduled broadcasts:
+    #   off        — compute schedules but never send (tests default)
+    #   inprocess  — an in-process async loop delivers due work (dev/demo; no Redis)
+    #   celery     — enqueue via Celery ETA tasks (production; needs Redis)
+    send_scheduler: str = "off"
+    send_poll_interval_seconds: float = 10.0
 
     # Security
     secret_key: str = ""

@@ -39,6 +39,8 @@ class Sequence(UUIDPKMixin, TimestampMixin, Base):
     org_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     vertical: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Default audience category this sequence targets (see app/services/audience.py).
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Ordered step definitions: [{offset_hours, channel, template_key/body}, ...].
     steps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")

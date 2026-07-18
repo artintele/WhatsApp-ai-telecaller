@@ -327,6 +327,14 @@ select option {
   background: #eef0f7;
   color: var(--muted);
 }
+button.chip {
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.chip.active {
+  background: var(--accent, #6e56cf);
+  color: #fff;
+}
 .chip.lang {
   background: rgba(110, 86, 207, 0.12);
   color: #5b46b8;

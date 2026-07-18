@@ -70,6 +70,14 @@ class MockBSP(BSP):
         self.sent.append(record)
         return SendResult(provider=self.provider_name, to=to, message_id=wamid, status="sent", raw=record)
 
+    async def send_media(self, *, to: str, media_type: str, link: str,
+                         caption: str | None = None, filename: str | None = None) -> SendResult:
+        wamid = self._next_id()
+        record = {"id": wamid, "to": to, "type": media_type,
+                  media_type: {"link": link, "caption": caption, "filename": filename}}
+        self.sent.append(record)
+        return SendResult(provider=self.provider_name, to=to, message_id=wamid, status="sent", raw=record)
+
     async def get_quality_rating(self) -> QualityRating:
         return self.quality_rating
 

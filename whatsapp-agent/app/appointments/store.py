@@ -45,15 +45,19 @@ class AppointmentStore:
         return [s for s in slot_grid() if s not in taken][:limit]
 
     def book(self, org_id: str, slot: str, phone: str, name: str | None = None,
-             via: str = "chat") -> bool:
+             via: str = "chat", doctor: dict | None = None) -> bool:
         """The hard slot-lock: False when the slot is taken, doctor-blocked, OR not
         a valid future slot (malformed, past, or off-grid) — validated inside the
-        lock so a concurrent chat + call race can't both win."""
+        lock so a concurrent chat + call race can't both win.
+
+        ``doctor`` ({"name", "phone"}) is the clinician assigned to this slot; it
+        rides on the booking so downstream automations can notify them."""
         with self._lock:
             org = self._booked.setdefault(org_id, {})
             if slot in org or slot in self._blocked.get(org_id, set()) or slot not in slot_grid():
                 return False
             org[slot] = {"slot": slot, "phone": phone, "name": name, "via": via,
+                         "doctor": doctor or None,
                          "ts": datetime.now(timezone.utc).isoformat()}
             return True
 

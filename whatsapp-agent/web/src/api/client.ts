@@ -3,13 +3,20 @@ import type {
   Automation,
   AutomationBody,
   AutomationMeta,
+  BroadcastDetail,
   BroadcastOut,
   BuyIntentConfig,
   BuyIntentScoreResult,
   BusinessProfile,
+  AudienceCategory,
   ContactSummary,
   ConversationDetail,
+  ContentAsset,
   ConversationSummary,
+  CreateContentBody,
+  CreatePlaybookBody,
+  EnrollCategoryResult,
+  ImportContentResult,
   EnrollmentOut,
   InviteMemberBody,
   KnowledgeFetchResult,
@@ -17,7 +24,13 @@ import type {
   OnboardingSource,
   Openers,
   Operator,
+  PartyInputBody,
   PipelineOverview,
+  PlaybookDetail,
+  PlaybookDraft,
+  PlaybookOut,
+  PlaybookRunOut,
+  PlaybookVocab,
   PlaygroundReply,
   ProtectionAnalytics,
   ReplyResult,
@@ -69,9 +82,19 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export interface CreateBroadcastBody {
   name: string;
-  vertical: string | null;
+  vertical?: string | null;
   template_id: string;
+  category?: string | null;
+  segment?: Record<string, unknown>;
+  media?: {
+    type: string;
+    url?: string | null;
+    filename?: string | null;
+    caption?: string | null;
+    link_url?: string | null;
+  };
   send_rate_per_minute?: number;
+  scheduled_at?: string | null;
 }
 
 export interface CreateTemplateBody {
@@ -82,10 +105,18 @@ export interface CreateTemplateBody {
 }
 
 export interface CreateSequenceBody {
-  key: string;
+  key?: string;
   name: string;
-  vertical: string | null;
-  steps: { offset_hours: number; text?: string; template_name?: string }[];
+  vertical?: string | null;
+  category?: string | null;
+  description?: string | null;
+  steps: {
+    offset_hours: number;
+    text?: string | null;
+    template_name?: string | null;
+    template_language?: string | null;
+    anchor?: string | null;
+  }[];
 }
 
 // A composer reply can be a plain text, a media link, a hosted payment link, or a
@@ -115,12 +146,46 @@ export const api = {
   // reads
   conversations: () => req<ConversationSummary[]>("/api/conversations"),
   conversation: (id: string) => req<ConversationDetail>(`/api/conversations/${id}`),
-  contacts: () => req<ContactSummary[]>("/api/contacts"),
+  contacts: (params?: { category?: string; vertical?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.vertical) qs.set("vertical", params.vertical);
+    if (params?.q) qs.set("q", params.q);
+    const s = qs.toString();
+    return req<ContactSummary[]>(`/api/contacts${s ? `?${s}` : ""}`);
+  },
+  audienceCategories: () => req<AudienceCategory[]>("/api/audience/categories"),
+  updateContact: (id: string, body: { category?: string | null; tags?: string[] }) =>
+    req<ContactSummary>(`/api/contacts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   sequences: () => req<SequenceOut[]>("/api/sequences"),
   sequence: (id: string) => req<SequenceDetail>(`/api/sequences/${id}`),
   enrollments: (seqId: string, state?: string) =>
     req<EnrollmentOut[]>(`/api/sequences/${seqId}/enrollments${state ? `?state=${state}` : ""}`),
   broadcasts: () => req<BroadcastOut[]>("/api/broadcasts"),
+  broadcast: (id: string) => req<BroadcastDetail>(`/api/broadcasts/${id}`),
+  content: (params?: { kind?: string; tag?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.kind) qs.set("kind", params.kind);
+    if (params?.tag) qs.set("tag", params.tag);
+    const s = qs.toString();
+    return req<ContentAsset[]>(`/api/content${s ? `?${s}` : ""}`);
+  },
+  createContent: (body: CreateContentBody) =>
+    req<ContentAsset>("/api/content", { method: "POST", body: JSON.stringify(body) }),
+  deleteContent: (id: string) => req<void>(`/api/content/${id}`, { method: "DELETE" }),
+  importInstagram: (body?: { handle?: string; limit?: number }) =>
+    req<ImportContentResult>("/api/content/import/instagram", { method: "POST", body: JSON.stringify(body ?? {}) }),
+  playbooks: () => req<PlaybookOut[]>("/api/playbooks"),
+  playbook: (id: string) => req<PlaybookDetail>(`/api/playbooks/${id}`),
+  playbookVocab: () => req<PlaybookVocab>("/api/playbooks/vocab"),
+  playbookRuns: (playbookId?: string) =>
+    req<PlaybookRunOut[]>(`/api/playbook-runs${playbookId ? `?playbook_id=${playbookId}` : ""}`),
+  createPlaybook: (body: CreatePlaybookBody) =>
+    req<PlaybookOut>("/api/playbooks", { method: "POST", body: JSON.stringify(body) }),
+  draftPlaybook: (brief: string, event?: string) =>
+    req<PlaybookDraft>("/api/playbooks/draft", { method: "POST", body: JSON.stringify({ brief, event }) }),
+  simulatePlaybook: (id: string, body: { anchor_at?: string | null; parties: PartyInputBody[] }) =>
+    req<PlaybookRunOut>(`/api/playbooks/${id}/simulate`, { method: "POST", body: JSON.stringify(body) }),
   templates: () => req<TemplateOut[]>("/api/templates"),
   numbers: () => req<NumberOut[]>("/api/numbers"),
   analyticsOverview: () => req<AnalyticsOverview>("/api/analytics/overview"),
@@ -224,6 +289,11 @@ export const api = {
     req<BroadcastOut>("/api/broadcasts", { method: "POST", body: JSON.stringify(body) }),
   createSequence: (body: CreateSequenceBody) =>
     req<SequenceOut>("/api/sequences", { method: "POST", body: JSON.stringify(body) }),
+  enrollCategory: (seqId: string, category: string) =>
+    req<EnrollCategoryResult>(
+      `/api/sequences/${seqId}/enroll-category?category=${encodeURIComponent(category)}`,
+      { method: "POST" },
+    ),
   createTemplate: (body: CreateTemplateBody) =>
     req<TemplateOut>("/api/templates", { method: "POST", body: JSON.stringify(body) }),
 

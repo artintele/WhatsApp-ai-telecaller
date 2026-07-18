@@ -33,9 +33,11 @@ from app.bsp.providers.mock import MockBSP
 from app.db.models.broadcast import Broadcast
 from app.db.models.consent_event import ConsentEvent
 from app.db.models.contact import Contact
+from app.db.models.content_asset import ContentAsset
 from app.db.models.conversation import Conversation
 from app.db.models.message import Message
 from app.db.models.number import Number
+from app.db.models.playbook import Playbook, PlaybookRun
 from app.db.models.quality_event import QualityEvent
 from app.db.models.sequence import Sequence, SequenceEnrollment
 from app.db.models.template import Template
@@ -43,7 +45,19 @@ from app.db.session import session_scope
 from app.rag.classify import classify
 from app.rag.language import detect
 from app.sales.buy_intent import evaluate as evaluate_buy_intent
+from app.playbooks.engine import (
+    EVENTS as PLAYBOOK_EVENTS,
+    ROLES as PLAYBOOK_ROLES,
+    instantiate_timeline,
+)
+from app.services.audience import category_label, resolve_audience
 from app.utils.time_windows import is_window_open, utcnow
+
+
+def _generate_sequence_key(name: str) -> str:
+    """Slugify a display name into a stable-ish machine key with a short unique suffix."""
+    slug = re.sub(r"[^a-z0-9]+", "_", (name or "sequence").lower()).strip("_") or "sequence"
+    return f"{slug[:48]}_{uuid.uuid4().hex[:6]}"
 
 
 def _circuit_breaker(status: str, quality_rating: str | None) -> dict:
@@ -81,9 +95,11 @@ class DbOperatorRepository:
     def _contact_summary(self, c: Contact) -> dict:
         attrs = c.attributes or {}
         return {"id": str(c.id), "contact_label": self._label(c), "vertical": c.vertical,
+                "category": c.category or attrs.get("category"),
                 "consent": {"opted_in": c.is_opted_in, "unsubscribed": c.is_unsubscribed,
                             "opted_in_at": c.opted_in_at},
-                "last_emotion": attrs.get("last_emotion"), "last_intent": attrs.get("last_intent")}
+                "last_emotion": attrs.get("last_emotion"), "last_intent": attrs.get("last_intent"),
+                "tags": list(attrs.get("tags", []))}
 
     def _conversation_summary(self, s, conv: Conversation, contact: Contact | None = None) -> dict:
         c = contact or s.get(Contact, conv.contact_id)
@@ -130,17 +146,26 @@ class DbOperatorRepository:
     def _broadcast_counters(b: Broadcast) -> dict:
         stats = b.stats or {}
         return {"sent": b.sent_count, "delivered": b.delivered_count, "failed": b.failed_count,
-                "blocked": stats.get("blocked", 0), "reported": stats.get("reported", 0),
-                "converted": stats.get("converted", 0)}
+                "read": stats.get("read", 0), "blocked": stats.get("blocked", 0),
+                "reported": stats.get("reported", 0), "converted": stats.get("converted", 0)}
+
+    @staticmethod
+    def _media_out(media: dict | None) -> dict:
+        m = media or {}
+        return {"type": m.get("type", "none"), "url": m.get("url"),
+                "filename": m.get("filename"), "caption": m.get("caption"),
+                "link_url": m.get("link_url")}
 
     def _broadcast_out(self, b: Broadcast) -> dict:
         c = self._broadcast_counters(b)
         denom = c["delivered"] + c["blocked"] + c["reported"] or 1
         sent = c["sent"] or 1
         return {"id": str(b.id), "name": b.name, "vertical": b.vertical, "status": b.status,
+                "category": (b.segment or {}).get("category"),
                 "send_rate_per_minute": b.send_rate_per_minute,
                 "total_recipients": b.total_recipients,
-                "sent": c["sent"], "delivered": c["delivered"], "failed": c["failed"],
+                "sent": c["sent"], "delivered": c["delivered"], "read": c["read"],
+                "failed": c["failed"], "media": self._media_out(b.media),
                 "rates": {"delivery": c["delivered"] / sent, "block": c["blocked"] / denom,
                           "report": c["reported"] / denom, "conversion": c["converted"] / sent},
                 "scheduled_at": b.scheduled_at, "started_at": b.started_at,
@@ -163,6 +188,7 @@ class DbOperatorRepository:
         for state, n in rows:
             counts[state] = counts.get(state, 0) + n
         return {"id": str(seq.id), "key": seq.key, "name": seq.name, "vertical": seq.vertical,
+                "category": seq.category, "description": seq.description,
                 "is_active": seq.is_active, "steps_count": len(seq.steps or []),
                 "enrollments": counts}
 
@@ -203,17 +229,52 @@ class DbOperatorRepository:
             summary["messages"] = [self._message_out(m) for m in msgs]
             return summary
 
-    def list_contacts(self, *, org_id=None, vertical=None, q=None, limit=50):
+    def list_contacts(self, *, org_id=None, vertical=None, category=None, q=None, limit=50):
         with session_scope() as s:
             stmt = select(Contact).order_by(Contact.created_at.desc())
             if org_id:
                 stmt = stmt.where(Contact.org_id == org_id)
             if vertical:
                 stmt = stmt.where(Contact.vertical == vertical)
+            if category:
+                stmt = stmt.where(Contact.category == category)
             rows = s.scalars(stmt).all()
             if q:
                 rows = [c for c in rows if q.lower() in self._label(c).lower()]
             return [self._contact_summary(c) for c in rows][:limit]
+
+    def update_contact(self, contact_id, *, org_id=None, category=..., tags=...):
+        """Set a contact's audience category and/or tags. Returns the summary or None."""
+        cid = _uuid(contact_id)
+        if cid is None:
+            return None
+        with session_scope() as s:
+            c = s.get(Contact, cid)
+            if c is None or (org_id and c.org_id != org_id):
+                return None
+            if category is not ...:
+                c.category = category or None
+            if tags is not ...:
+                attrs = dict(c.attributes or {})
+                attrs["tags"] = list(tags or [])
+                c.attributes = attrs
+            s.flush()
+            return self._contact_summary(c)
+
+    def audience_categories(self, *, org_id=None):
+        """Category vocabulary with live per-category contact counts."""
+        from app.services.audience import CATEGORIES
+
+        with session_scope() as s:
+            stmt = select(Contact)
+            if org_id:
+                stmt = stmt.where(Contact.org_id == org_id)
+            counts: dict[str, int] = {}
+            for c in s.scalars(stmt):
+                key = c.category or (c.attributes or {}).get("category")
+                if key:
+                    counts[key] = counts.get(key, 0) + 1
+            return [{**cat, "count": counts.get(cat["key"], 0)} for cat in CATEGORIES]
 
     def get_contact_phone(self, org_id, contact_id):
         cid = _uuid(contact_id)
@@ -258,8 +319,10 @@ class DbOperatorRepository:
                 return None
             out = self._sequence_out(s, seq)
             out["steps"] = [{"index": i, "offset_hours": float(step.get("offset_hours", 0)),
-                             "has_text": bool(step.get("text")),
-                             "template_name": step.get("template_name")}
+                             "has_text": bool(step.get("text")), "text": step.get("text"),
+                             "template_name": step.get("template_name"),
+                             "template_language": step.get("template_language"),
+                             "anchor": step.get("anchor")}
                             for i, step in enumerate(seq.steps or [])]
             return out
 
@@ -273,7 +336,13 @@ class DbOperatorRepository:
                 q = q.where(SequenceEnrollment.org_id == org_id)
             if state:
                 q = q.where(SequenceEnrollment.state == state)
-            return [self._enrollment_out(e) for e in s.scalars(q)]
+            out = []
+            for e in s.scalars(q):
+                row = self._enrollment_out(e)
+                contact = s.get(Contact, e.contact_id)
+                row["contact_label"] = self._label(contact) if contact else None
+                out.append(row)
+            return out
 
     def list_broadcasts(self, *, org_id=None):
         with session_scope() as s:
@@ -294,6 +363,14 @@ class DbOperatorRepository:
             out["template_id"] = str(b.template_id)
             tmpl = s.get(Template, b.template_id)
             out["per_template"] = [self._template_out(tmpl)] if tmpl else []
+            counters = self._broadcast_counters(b)
+            out["blocked"] = counters["blocked"]
+            out["reported"] = counters["reported"]
+            out["converted"] = counters["converted"]
+            out["segment"] = b.segment or {}
+            cat = (b.segment or {}).get("category")
+            out["audience_label"] = category_label(cat) if cat else (
+                f"{b.vertical} contacts" if b.vertical else "All opted-in contacts")
             return out
 
     def list_templates(self, *, org_id=None, vertical=None, status=None):
@@ -745,34 +822,385 @@ class DbOperatorRepository:
     def create_broadcast(self, data: dict, *, org_id="org-demo") -> dict:
         tid = _uuid(data["template_id"])
         now = utcnow()
+        # Build the segment filter (a category shortcut folds into the segment).
+        segment = dict(data.get("segment") or {})
+        if data.get("category"):
+            segment["category"] = data["category"]
+        media = dict(data.get("media") or {})
+        scheduled = self._parse_dt(data.get("scheduled_at"))
         with session_scope() as s:
+            # Resolve the real audience count up front (scrubs opt-outs/DND).
+            stmt = select(Contact)
+            if org_id:
+                stmt = stmt.where(Contact.org_id == org_id)
+            audience = resolve_audience(
+                list(s.scalars(stmt)), category=segment.get("category"),
+                vertical=data.get("vertical") or segment.get("vertical"),
+                attributes=segment.get("attributes"))
+            # Scheduled for the future => hold as 'scheduled'; otherwise start now.
+            future = scheduled is not None and scheduled > now
             b = Broadcast(org_id=org_id, name=data["name"], vertical=data.get("vertical"),
-                          template_id=tid, status="running",
+                          template_id=tid, status="scheduled" if future else "running",
+                          segment=segment, media=media,
                           send_rate_per_minute=data.get("send_rate_per_minute"),
-                          total_recipients=data.get("total_recipients", 1000),
-                          scheduled_at=now, started_at=now, stats={})
+                          total_recipients=len(audience),
+                          scheduled_at=scheduled or now,
+                          started_at=None if future else now, stats={})
             s.add(b)
             s.flush()
             return self._broadcast_out(b)
 
     def create_sequence(self, data: dict, *, org_id: str = "org-demo") -> dict:
+        key = data.get("key") or _generate_sequence_key(data["name"])
         with session_scope() as s:
-            existing = s.scalars(select(Sequence).where(Sequence.key == data["key"])).first()
+            existing = s.scalars(select(Sequence).where(Sequence.key == key)).first()
             if existing is not None:
                 # Idempotent for scenario-pack re-enables: refresh in place.
                 existing.name = data["name"]
                 existing.vertical = data.get("vertical")
+                existing.category = data.get("category")
+                existing.description = data.get("description")
                 existing.steps = data.get("steps", [])
                 existing.is_active = True
                 existing.org_id = existing.org_id or org_id
                 s.flush()
                 return self._sequence_out(s, existing)
-            seq = Sequence(org_id=org_id, key=data["key"], name=data["name"],
-                           vertical=data.get("vertical"), is_active=True,
+            seq = Sequence(org_id=org_id, key=key, name=data["name"],
+                           vertical=data.get("vertical"), category=data.get("category"),
+                           description=data.get("description"), is_active=True,
                            steps=data.get("steps", []))
             s.add(seq)
             s.flush()
             return self._sequence_out(s, seq)
+
+    def enroll_category(self, org_id, seq_id, category):
+        """Enroll every contactable contact in ``category`` into the sequence.
+
+        Idempotent per contact — an existing (non-cancelled) enrollment is skipped.
+        """
+        sid = _uuid(seq_id)
+        if sid is None:
+            return None
+        with session_scope() as s:
+            seq = s.get(Sequence, sid)
+            if seq is None or (org_id and seq.org_id not in (org_id, None)):
+                return None
+            stmt = select(Contact).where(Contact.category == category)
+            if org_id:
+                stmt = stmt.where(Contact.org_id == org_id)
+            contacts = resolve_audience(list(s.scalars(stmt)), category=category)
+            now = utcnow()
+            enrolled = skipped = 0
+            for c in contacts:
+                existing = s.scalars(select(SequenceEnrollment).where(
+                    SequenceEnrollment.sequence_id == sid,
+                    SequenceEnrollment.contact_id == c.id,
+                    SequenceEnrollment.state != "cancelled")).first()
+                if existing is not None:
+                    skipped += 1
+                    continue
+                schedule = self._step_times(seq.steps or [], now, None)
+                s.add(SequenceEnrollment(
+                    org_id=org_id, sequence_id=sid, contact_id=c.id, state="active",
+                    current_step=0, next_run_at=schedule[0] if schedule else now,
+                    enrolled_at=now, schedule=[t.isoformat() for t in schedule]))
+                enrolled += 1
+            return {"sequence_id": str(sid), "category": category,
+                    "enrolled": enrolled, "skipped": skipped}
+
+    # --- playbooks: event-anchored, multi-party follow-ups -----------------
+
+    def _playbook_out(self, s, pb: Playbook) -> dict:
+        roles = [t.get("role") for t in (pb.tracks or []) if t.get("role")]
+        steps = sum(len(t.get("steps") or []) for t in (pb.tracks or []))
+        runs = s.execute(select(func.count()).select_from(PlaybookRun)
+                         .where(PlaybookRun.playbook_id == pb.id)).scalar() or 0
+        return {"id": str(pb.id), "name": pb.name, "description": pb.description,
+                "trigger_event": pb.trigger_event, "is_active": pb.is_active,
+                "roles": roles, "steps_count": steps, "runs_count": runs}
+
+    def playbook_vocab(self) -> dict:
+        return {"events": PLAYBOOK_EVENTS, "roles": PLAYBOOK_ROLES}
+
+    def list_playbooks(self, *, org_id=None):
+        with session_scope() as s:
+            q = select(Playbook).order_by(Playbook.created_at)
+            if org_id:
+                q = q.where((Playbook.org_id == org_id) | (Playbook.org_id.is_(None)))
+            return [self._playbook_out(s, pb) for pb in s.scalars(q)]
+
+    def get_playbook(self, pb_id, *, org_id=None):
+        pid = _uuid(pb_id)
+        if pid is None:
+            return None
+        with session_scope() as s:
+            pb = s.get(Playbook, pid)
+            if pb is None or (org_id and pb.org_id not in (org_id, None)):
+                return None
+            out = self._playbook_out(s, pb)
+            out["tracks"] = pb.tracks or []
+            return out
+
+    def create_playbook(self, data: dict, *, org_id="org-demo") -> dict:
+        with session_scope() as s:
+            pb = Playbook(org_id=org_id, name=data["name"], description=data.get("description"),
+                          trigger_event=data["trigger_event"], tracks=data.get("tracks", []),
+                          is_active=True)
+            s.add(pb)
+            s.flush()
+            return self._playbook_out(s, pb)
+
+    @staticmethod
+    def _run_out(run: PlaybookRun) -> dict:
+        return {"id": str(run.id), "playbook_id": str(run.playbook_id),
+                "trigger_event": run.trigger_event, "status": run.status,
+                "anchor_at": run.anchor_at, "created_at": run.created_at,
+                "parties": run.parties or {}, "timeline": run.timeline or []}
+
+    def _apply_content_tags(self, s, tracks, tags, org_id):
+        """Swap each media step to the best library asset matching the lead's tags."""
+        if not tags:
+            return tracks
+        assets = list(s.scalars(select(ContentAsset).where(
+            (ContentAsset.org_id == org_id) | (ContentAsset.org_id.is_(None)))))
+        out = []
+        for track in tracks:
+            steps = []
+            for step in track.get("steps") or []:
+                media = step.get("media")
+                if media:
+                    match = next((a for a in assets
+                                  if set(a.tags or []) & set(tags)
+                                  and (a.kind == media.get("type") or media.get("type") in (None, "link"))),
+                                 None)
+                    if match:
+                        step = {**step, "media": {"type": match.kind, "title": match.title,
+                                                  "url": match.url, "caption": match.caption,
+                                                  "content_id": str(match.id)}}
+                steps.append(step)
+            out.append({**track, "steps": steps})
+        return out
+
+    def list_playbook_runs(self, *, org_id=None, playbook_id=None, limit=50):
+        with session_scope() as s:
+            q = select(PlaybookRun).order_by(PlaybookRun.created_at.desc())
+            if org_id:
+                q = q.where(PlaybookRun.org_id == org_id)
+            if playbook_id:
+                pid = _uuid(playbook_id)
+                if pid is not None:
+                    q = q.where(PlaybookRun.playbook_id == pid)
+            return [self._run_out(r) for r in s.scalars(q)][:limit]
+
+    def run_playbook(self, org_id, *, playbook_id=None, trigger_event=None,
+                     parties=None, anchor_at=None, tags=None):
+        """Instantiate a playbook: resolve parties, expand the timeline, persist a run.
+
+        Looks up by explicit ``playbook_id`` or by the first active playbook for
+        ``trigger_event``. ``parties`` is a list of {role, label, wa_id, contact_id}.
+        ``tags`` (e.g. the lead's surgery) swaps media steps to matching content.
+        """
+        now = utcnow()
+        anchor = self._parse_dt(anchor_at)
+        parties_map = {p["role"]: {"label": p.get("label"), "wa_id": p.get("wa_id"),
+                                   "contact_id": p.get("contact_id")}
+                       for p in (parties or []) if p.get("role") and p.get("wa_id")}
+        with session_scope() as s:
+            pb = None
+            if playbook_id:
+                pid = _uuid(playbook_id)
+                pb = s.get(Playbook, pid) if pid else None
+            elif trigger_event:
+                pb = s.scalars(select(Playbook).where(
+                    Playbook.trigger_event == trigger_event, Playbook.is_active.is_(True),
+                    (Playbook.org_id == org_id) | (Playbook.org_id.is_(None)))
+                    .order_by(Playbook.created_at)).first()
+            if pb is None or (org_id and pb.org_id not in (org_id, None)):
+                return None
+            tracks = self._apply_content_tags(s, pb.tracks or [], tags, org_id)
+            timeline = instantiate_timeline(tracks, parties=parties_map, anchor_at=anchor, now=now)
+            # Serialize send times to ISO + a per-item send state for the dispatcher.
+            tl = [{**item, "send_at": item["send_at"].isoformat(), "state": "pending"}
+                  for item in timeline]
+            run = PlaybookRun(org_id=org_id, playbook_id=pb.id, trigger_event=pb.trigger_event,
+                              anchor_at=anchor, parties=parties_map, timeline=tl, status="active")
+            s.add(run)
+            s.flush()
+            return self._run_out(run)
+
+    # --- scheduled send: due-work scan + delivery bookkeeping --------------
+
+    def _window_open_for_wa(self, s, wa_id, now):
+        c = s.scalars(select(Contact).where(Contact.wa_id == wa_id)).first()
+        if c is None:
+            return False, True  # unknown wa_id => internal party, always contactable
+        conv = s.scalars(select(Conversation).where(Conversation.contact_id == c.id)
+                         .order_by(Conversation.created_at.desc())).first()
+        window_open = bool(conv and is_window_open(conv.window_expires_at, now))
+        return window_open, bool(c.is_opted_in and not c.is_unsubscribed)
+
+    def due_playbook_items(self, *, org_id=None, now=None):
+        now = now or utcnow()
+        due = []
+        with session_scope() as s:
+            q = select(PlaybookRun).where(PlaybookRun.status == "active")
+            if org_id:
+                q = q.where(PlaybookRun.org_id == org_id)
+            for run in s.scalars(q):
+                for i, item in enumerate(run.timeline or []):
+                    if item.get("state") not in ("pending", "deferred"):
+                        continue
+                    sa = self._parse_dt(item.get("send_at"))
+                    if sa and sa > now:
+                        continue
+                    window_open, contactable = self._window_open_for_wa(s, item.get("wa_id"), now)
+                    due.append({"run_id": str(run.id), "index": i, "role": item.get("role"),
+                                "wa_id": item.get("wa_id"), "text": item.get("text"),
+                                "template_name": item.get("template_name"),
+                                "template_language": item.get("template_language"),
+                                "media": item.get("media"),
+                                "window_open": window_open, "contactable": contactable})
+        return due
+
+    def mark_playbook_item(self, run_id, index, state, *, now=None):
+        rid = _uuid(run_id)
+        if rid is None:
+            return
+        with session_scope() as s:
+            run = s.get(PlaybookRun, rid)
+            if run is None or index >= len(run.timeline or []):
+                return
+            timeline = list(run.timeline)
+            timeline[index] = {**timeline[index], "state": state}
+            if state == "sent":
+                timeline[index]["sent_at"] = (now or utcnow()).isoformat()
+            run.timeline = timeline
+            if all(it.get("state") not in ("pending", "deferred") for it in timeline):
+                run.status = "completed"
+
+    def due_sequence_steps(self, *, org_id=None, now=None):
+        now = now or utcnow()
+        due = []
+        with session_scope() as s:
+            q = select(SequenceEnrollment).where(SequenceEnrollment.state == "active")
+            if org_id:
+                q = q.where(SequenceEnrollment.org_id == org_id)
+            for e in s.scalars(q):
+                if e.next_run_at and e.next_run_at > now:
+                    continue
+                seq = s.get(Sequence, e.sequence_id)
+                steps = (seq.steps if seq else None) or []
+                if e.current_step >= len(steps):
+                    continue
+                step = steps[e.current_step]
+                c = s.get(Contact, e.contact_id)
+                wa = c.wa_id if c else None
+                window_open, contactable = self._window_open_for_wa(s, wa, now)
+                due.append({"enrollment_id": str(e.id), "role": "patient", "wa_id": wa,
+                            "text": step.get("text"), "template_name": step.get("template_name"),
+                            "template_language": step.get("template_language"),
+                            "media": step.get("media"),
+                            "window_open": window_open, "contactable": contactable})
+        return due
+
+    def advance_sequence_enrollment(self, enr_id, outcome, *, now=None):
+        now = now or utcnow()
+        eid = _uuid(enr_id)
+        if eid is None:
+            return
+        with session_scope() as s:
+            e = s.get(SequenceEnrollment, eid)
+            if e is None:
+                return
+            if outcome == "suppressed":
+                e.state = "cancelled"
+                return
+            if outcome == "deferred":
+                e.next_run_at = now + timedelta(hours=1)
+                return
+            seq = s.get(Sequence, e.sequence_id)
+            steps = (seq.steps if seq else None) or []
+            e.current_step += 1
+            if e.current_step >= len(steps):
+                e.state = "completed"
+                e.next_run_at = None
+                e.completed_at = now
+            else:
+                e.next_run_at = now + timedelta(hours=float(steps[e.current_step].get("offset_hours", 24)))
+
+    def activate_due_broadcasts(self, *, org_id=None, now=None):
+        now = now or utcnow()
+        with session_scope() as s:
+            q = select(Broadcast).where(Broadcast.status == "scheduled")
+            if org_id:
+                q = q.where(Broadcast.org_id == org_id)
+            activated = 0
+            for b in s.scalars(q):
+                if b.scheduled_at and b.scheduled_at > now:
+                    continue
+                b.status = "running"
+                b.started_at = now
+                activated += 1
+            return activated
+
+    # --- content library ---------------------------------------------------
+
+    @staticmethod
+    def _content_out(a: ContentAsset) -> dict:
+        return {"id": str(a.id), "kind": a.kind, "title": a.title, "url": a.url,
+                "thumbnail_url": a.thumbnail_url, "caption": a.caption,
+                "source": a.source, "external_id": a.external_id, "tags": list(a.tags or [])}
+
+    def list_content(self, *, org_id=None, kind=None, tag=None):
+        with session_scope() as s:
+            q = select(ContentAsset).order_by(ContentAsset.created_at.desc())
+            if org_id:
+                q = q.where((ContentAsset.org_id == org_id) | (ContentAsset.org_id.is_(None)))
+            if kind:
+                q = q.where(ContentAsset.kind == kind)
+            rows = list(s.scalars(q))
+            if tag:
+                rows = [a for a in rows if tag in (a.tags or [])]
+            return [self._content_out(a) for a in rows]
+
+    def create_content(self, data: dict, *, org_id="org-demo") -> dict:
+        with session_scope() as s:
+            a = ContentAsset(org_id=org_id, kind=data.get("kind", "link"), title=data["title"],
+                             url=data["url"], thumbnail_url=data.get("thumbnail_url"),
+                             caption=data.get("caption"), source=data.get("source", "manual"),
+                             external_id=data.get("external_id"), tags=data.get("tags", []))
+            s.add(a)
+            s.flush()
+            return self._content_out(a)
+
+    def delete_content(self, content_id, *, org_id=None) -> bool:
+        cid = _uuid(content_id)
+        if cid is None:
+            return False
+        with session_scope() as s:
+            a = s.get(ContentAsset, cid)
+            if a is None or (org_id and a.org_id not in (org_id, None)):
+                return False
+            s.delete(a)
+            return True
+
+    def import_instagram_content(self, assets: list[dict], *, org_id="org-demo") -> dict:
+        """Persist reels fetched from Instagram, de-duped on external_id."""
+        imported = skipped = 0
+        with session_scope() as s:
+            existing = {a.external_id for a in s.scalars(select(ContentAsset).where(
+                ContentAsset.org_id == org_id, ContentAsset.source == "instagram")) if a.external_id}
+            for asset in assets:
+                if asset.get("external_id") and asset["external_id"] in existing:
+                    skipped += 1
+                    continue
+                s.add(ContentAsset(org_id=org_id, kind=asset.get("kind", "reel"),
+                                   title=asset["title"], url=asset["url"],
+                                   thumbnail_url=asset.get("thumbnail_url"),
+                                   caption=asset.get("caption"), source="instagram",
+                                   external_id=asset.get("external_id"), tags=asset.get("tags", [])))
+                imported += 1
+        return {"source": "instagram", "imported": imported, "skipped": skipped}
 
     # --- simulators (kept working in production for the Tools page) ---------
 

@@ -33,6 +33,9 @@ class Contact(UUIDPKMixin, TimestampMixin, Base):
     preferred_language: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     vertical: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Patient-lifecycle audience category (see app/services/audience.py). Drives
+    # category-targeted sequences and broadcasts. Nullable = uncategorized.
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Link to the shared CRM customer record (write-back happens in services/crm).
     crm_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
@@ -47,4 +50,5 @@ class Contact(UUIDPKMixin, TimestampMixin, Base):
     __table_args__ = (
         Index("ix_contacts_org_id", "org_id"),
         Index("ix_contacts_vertical", "vertical"),
+        Index("ix_contacts_category", "category"),
     )

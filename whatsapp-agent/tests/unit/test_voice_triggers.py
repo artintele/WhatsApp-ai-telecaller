@@ -82,12 +82,12 @@ def test_call_completed_fires_whatsapp_followup_sequence():
     (the WhatsApp follow-up). Asserts the specific contact is enrolled (robust to the
     process-wide singleton state other tests share)."""
     c = _client()
-    seq_id = next(s["id"] for s in c.get("/api/sequences").json() if s["key"] == "incomplete_form_nudge")
+    seq_id = next(s["id"] for s in c.get("/api/sequences").json() if s["key"] == "new_enquiry_nurture")
 
     # Admin creates the voice follow-up rule.
     created = c.post("/api/automations", json={
         "name": "Voice -> WhatsApp recap", "when": "call_completed", "then": "start_sequence",
-        "params": {"sequence_key": "incomplete_form_nudge"},
+        "params": {"sequence_key": "new_enquiry_nurture"},
     })
     assert created.status_code == 201
 
