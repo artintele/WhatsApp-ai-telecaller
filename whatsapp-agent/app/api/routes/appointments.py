@@ -27,8 +27,6 @@ class BookIn(BaseModel):
     phone: str
     name: str | None = None
     via: str = "call"  # "call" | "chat"
-    doctor_name: str | None = None
-    doctor_phone: str | None = None
 
 
 @router.get("/appointments")
@@ -42,14 +40,12 @@ def list_appointments(operator: OperatorOut = Depends(require_operator)) -> dict
 def book_appointment(body: BookIn):
     org = demo._org()  # the demo org — same calendar the chat path books against
     store = get_appointment_store()
-    doctor = {"name": body.doctor_name, "phone": body.doctor_phone} if body.doctor_phone else None
-    if not store.book(org, body.slot, body.phone, name=body.name, via=body.via, doctor=doctor):
+    if not store.book(org, body.slot, body.phone, name=body.name, via=body.via):
         # Taken or invalid: hand the caller live alternatives so the voice agent can
         # re-offer without another round-trip.
         return JSONResponse(status_code=409, content={
             "ok": False, "reason": "slot_taken", "open": store.list_open(org, limit=6)})
-    # Mirror into the demo threads (client confirmation + doctor notification), fire the
-    # appointment_booked playbook (patient + doctor), and start the confirm sequence.
-    demo.notify_booking(org, slot=body.slot, phone=body.phone, name=body.name, via=body.via,
-                        doctor=doctor)
+    # Mirror into the demo threads (client confirmation + doctor notification) and
+    # best-effort start the appointment-confirm sequence.
+    demo.notify_booking(org, slot=body.slot, phone=body.phone, name=body.name, via=body.via)
     return {"ok": True, "slot": body.slot}

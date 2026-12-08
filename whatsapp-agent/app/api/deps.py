@@ -110,27 +110,9 @@ def get_meta_ingestor():
         resolver = make_org_resolver(
             page_map=parse_page_org_map(s.meta_page_org_map), default_org=s.default_org_id
         )
-        # lead.created fans out: record it, auto-assign via rotation, AND fire the
-        # ad-enquiry nurture playbook (patient nurtured with surgery-matched content).
+        # lead.created fans out: record it AND auto-assign via rotation.
         rotator, _ = get_rotator()
-
-        def _nurture_enroller(payload: dict) -> None:
-            if not payload.get("wa_id"):
-                return
-            surgery = payload.get("surgery")
-            try:
-                get_repo().run_playbook(
-                    payload["org_id"], trigger_event="ad_enquiry",
-                    parties=[{"role": "patient",
-                              "label": payload.get("full_name") or payload["wa_id"],
-                              "wa_id": payload["wa_id"]}],
-                    tags=[surgery] if surgery else None,
-                )
-            except Exception:  # noqa: BLE001 — nurture failure must not break ingestion
-                pass
-
-        events = CompositeEventSink(
-            InMemoryEventSink(), LeadCreatedHandler(rotator, enroller=_nurture_enroller))
+        events = CompositeEventSink(InMemoryEventSink(), LeadCreatedHandler(rotator))
         _meta_ingestor = MetaLeadsIngestor(
             repo=InMemoryLeadRepository(), fetcher=MockLeadFetcher(),
             events=events, org_resolver=resolver,
@@ -274,13 +256,13 @@ def get_automation_store():
                 store.add(Automation(id="", org_id=get_settings().operator_org_id,
                                      name="Onboard new leads", when="new_lead",
                                      then="start_sequence",
-                                     params={"sequence_key": "new_enquiry_nurture"}))
+                                     params={"sequence_key": "incomplete_form_nudge"}))
             _automation_store = store
         else:
             store = InMemoryAutomationStore()
             store.add(Automation(id="auto-demo", org_id=get_settings().operator_org_id,
                                  name="Onboard new leads", when="new_lead", then="start_sequence",
-                                 params={"sequence_key": "new_enquiry_nurture"}))
+                                 params={"sequence_key": "incomplete_form_nudge"}))
             _automation_store = store
     return _automation_store
 

@@ -89,16 +89,6 @@ def _map_locale(value: str | None) -> str | None:
     return _LOCALE.get(value.split("_")[0].lower())
 
 
-# Lead-form question keys that carry the treatment/surgery of interest.
-_SURGERY_KEYS = ("surgery", "treatment", "procedure", "service", "interest", "department")
-
-
-def _slug(value: str | None) -> str | None:
-    if not value:
-        return None
-    return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_") or None
-
-
 def map_field_data(field_data: list[dict]) -> dict:
     """Flatten Meta field_data and map to our contact fields."""
     raw = {f.get("name"): (f.get("values") or [None])[0] for f in (field_data or [])}
@@ -106,16 +96,12 @@ def map_field_data(field_data: list[dict]) -> dict:
         x for x in (raw.get("first_name"), raw.get("last_name")) if x
     ) or None
     consent_text = next((v for k, v in raw.items() if k and "consent" in k.lower()), None)
-    # The surgery/treatment the ad asked about, from any matching form question.
-    surgery_raw = next((v for k, v in raw.items()
-                        if k and any(s in k.lower() for s in _SURGERY_KEYS) and v), None)
     return {
         "wa_id": _normalize_phone(raw.get("phone_number")),
         "full_name": full_name,
         "email": raw.get("email"),
         "preferred_language": _map_locale(raw.get("locale")),
         "consent_text": consent_text,
-        "surgery": _slug(surgery_raw),
         "raw": raw,
     }
 
@@ -272,7 +258,6 @@ class MetaLeadsIngestor:
                 "org_id": org_id, "contact_id": str(getattr(contact, "id", None)), "wa_id": wa_id,
                 "source": SOURCE, "leadgen_id": leadgen_id, "form_id": record.get("form_id"),
                 "campaign_id": record.get("ad_id"), "page_id": record.get("page_id"),
-                "full_name": fields["full_name"], "surgery": fields.get("surgery"),
                 "created": created, "occurred_at": utcnow().isoformat(),
             })
         return IngestResult(contact, created, True)

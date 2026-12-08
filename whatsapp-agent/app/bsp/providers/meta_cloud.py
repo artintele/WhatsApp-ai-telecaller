@@ -142,20 +142,6 @@ class MetaCloudBSP(BSP):
         return SendResult(provider=self.provider_name, to=to,
                           message_id=self._first_wamid(data), status="sent", raw=data)
 
-    async def send_media(self, *, to: str, media_type: str, link: str,
-                         caption: str | None = None, filename: str | None = None) -> SendResult:
-        media: dict[str, Any] = {"link": link}
-        if caption and media_type in ("image", "video", "document"):
-            media["caption"] = caption
-        if filename and media_type == "document":
-            media["filename"] = filename
-        data = await self._post(self._messages_path(), {
-            "messaging_product": "whatsapp", "recipient_type": "individual",
-            "to": to, "type": media_type, media_type: media,
-        })
-        return SendResult(provider=self.provider_name, to=to,
-                          message_id=self._first_wamid(data), status="sent", raw=data)
-
     async def get_quality_rating(self) -> QualityRating:
         rec = await self._number_record()
         return QualityRating.parse(rec.get("quality_rating"))

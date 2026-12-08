@@ -39,12 +39,8 @@ class Broadcast(UUIDPKMixin, TimestampMixin, Base):
     )
 
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
-    # Audience filter definition (resolved to recipients at run time). May carry
-    # {"category": ..., "vertical": ..., "attributes": {...}}.
+    # Audience filter definition (resolved to recipients at run time).
     segment: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
-    # Optional attachment: {"type": image|document|video|link, "url", "filename",
-    # "caption", "link_url"} — posters/images/PDFs/links ride the template header.
-    media: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     send_rate_per_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

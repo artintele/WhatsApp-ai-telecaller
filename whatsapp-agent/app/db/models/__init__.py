@@ -8,7 +8,6 @@ from app.db.models.broadcast import Broadcast
 from app.db.models.business_profile import BusinessProfile
 from app.db.models.consent_event import ConsentEvent
 from app.db.models.contact import Contact
-from app.db.models.content_asset import ContentAsset
 from app.db.models.conversation import Conversation
 from app.db.models.kb_chunk import KBChunk
 from app.db.models.lead_assignment import LeadAssignment
@@ -16,7 +15,6 @@ from app.db.models.message import Message
 from app.db.models.number import Number
 from app.db.models.org_page import OrgPage
 from app.db.models.outcome_event import OutcomeEvent
-from app.db.models.playbook import Playbook, PlaybookRun
 from app.db.models.product import Product
 from app.db.models.protection_event import ProtectionEvent
 from app.db.models.quality_event import QualityEvent
@@ -32,7 +30,6 @@ __all__ = [
     "BusinessProfile",
     "ConsentEvent",
     "Contact",
-    "ContentAsset",
     "Conversation",
     "KBChunk",
     "LeadAssignment",
@@ -40,8 +37,6 @@ __all__ = [
     "Number",
     "OrgPage",
     "OutcomeEvent",
-    "Playbook",
-    "PlaybookRun",
     "Product",
     "ProtectionEvent",
     "QualityEvent",

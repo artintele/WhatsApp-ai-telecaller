@@ -16,8 +16,6 @@ const NAV = [
   { to: "/triggers", label: "Triggers" },
   { to: "/protection", label: "Protection" },
   { to: "/sequences", label: "Sequences" },
-  { to: "/playbooks", label: "Playbooks" },
-  { to: "/content", label: "Content" },
   { to: "/broadcasts", label: "Broadcasts" },
   { to: "/templates", label: "Templates" },
   { to: "/deliverability", label: "Deliverability" },

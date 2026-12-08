@@ -118,28 +118,6 @@ def register_quality_poller(celery: Any) -> Any:
     return quality_poll
 
 
-async def _dispatch_due_sends() -> Any:
-    """Deliver due follow-ups + activate scheduled broadcasts (production beat task)."""
-    from app.api.db_repo import DbOperatorRepository
-    from app.bsp.factory import get_bsp
-    from app.core.config import get_settings
-    from app.scheduling.dispatcher import run_once
-
-    settings = get_settings()
-    return await run_once(DbOperatorRepository(), get_bsp(settings))
-
-
-def register_send_dispatcher(celery: Any) -> Any:
-    """Register the periodic send-dispatch task (prod: SEND_SCHEDULER=celery)."""
-    import asyncio
-
-    @celery.task(name="sends.dispatch")
-    def dispatch_sends() -> Any:
-        return asyncio.run(_dispatch_due_sends())
-
-    return dispatch_sends
-
-
 class CelerySequenceScheduler:
     """Production sequence scheduler: ETA-based Celery enqueue, revoke to cancel."""
 

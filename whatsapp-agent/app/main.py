@@ -17,7 +17,6 @@ from app.api.routes import (
     buy_intent,
     channels,
     contacts,
-    content,
     conversations,
     health,
     knowledge,
@@ -27,7 +26,6 @@ from app.api.routes import (
     numbers,
     onboarding,
     org_display,
-    playbooks,
     playground,
     rotation,
     sequences,
@@ -64,30 +62,6 @@ def _hydrate_production_stores() -> None:
 
         get_business_profiles()  # hydrates buy-intent + installs the persist hook
 
-
-@app.on_event("startup")
-async def _start_send_scheduler() -> None:
-    """SEND_SCHEDULER=inprocess: run a background loop that delivers due follow-ups
-    (sequences/playbooks) and activates scheduled broadcasts — no Redis needed. The
-    Celery path (SEND_SCHEDULER=celery) is driven by the worker process instead."""
-    if settings.send_scheduler != "inprocess":
-        return
-    import asyncio
-
-    from app.api.deps import get_repo
-    from app.bsp.factory import get_bsp
-    from app.scheduling.dispatcher import run_once
-
-    async def _loop() -> None:
-        while True:
-            try:
-                await run_once(get_repo(), get_bsp(settings))
-            except Exception:  # noqa: BLE001 — a bad tick must not kill the loop
-                pass
-            await asyncio.sleep(settings.send_poll_interval_seconds)
-
-    app.state._send_task = asyncio.create_task(_loop())
-
 # Cross-cutting inbound defense on all public endpoints (rate limit + lists).
 # Signature-verified webhooks are exempt from per-IP limiting (see middleware).
 app.add_middleware(ProtectionMiddleware, protector=get_protector(),
@@ -111,7 +85,7 @@ app.include_router(org_display.public_router)
 app.include_router(auth.router, prefix="/api/auth")
 for module in (conversations, contacts, sequences, broadcasts, templates, numbers, analytics,
                knowledge, rotation, billing, channels, onboarding, playground, team, buy_intent,
-               leads, tools, automations, playbooks, content):
+               leads, tools, automations):
     app.include_router(module.router, prefix="/api", dependencies=[Depends(require_operator)])
 # Org-page editor (operator-auth).
 app.include_router(org_display.editor_router, prefix="/api", dependencies=[Depends(require_operator)])
